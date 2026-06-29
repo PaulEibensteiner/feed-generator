@@ -1,6 +1,12 @@
 from atproto import DidInMemoryCache, IdResolver, verify_jwt
-from atproto.exceptions import TokenInvalidSignatureError
+from atproto.exceptions import (
+    TokenInvalidSignatureError,
+    TokenInvalidAudienceError,
+    TokenExpiredSignatureError,
+)
 from flask import Request
+
+from .config import SERVICE_DID
 
 
 _CACHE = DidInMemoryCache()
@@ -17,11 +23,15 @@ class AuthorizationError(Exception):
 def validate_auth(request: 'Request') -> str:
     """Validate authorization header.
 
+    Verifies the JWT signature by resolving the signer's DID,
+    validates the audience (aud) claim against the service's DID,
+    and checks expiration.
+
     Args:
         request: The request to validate.
 
     Returns:
-        :obj:`str`: Requester DID.
+        :obj:`str`: Requester DID (iss claim).
 
     Raises:
         :obj:`AuthorizationError`: If the authorization header is invalid.
@@ -36,6 +46,15 @@ def validate_auth(request: 'Request') -> str:
     jwt = auth_header[len(_AUTHORIZATION_HEADER_VALUE_PREFIX) :].strip()
 
     try:
-        return verify_jwt(jwt, _ID_RESOLVER.did.resolve_atproto_key).iss
+        payload = verify_jwt(
+            jwt,
+            _ID_RESOLVER.did.resolve_atproto_key,
+            own_did=SERVICE_DID,
+        )
+        return payload.iss
     except TokenInvalidSignatureError as e:
         raise AuthorizationError('Invalid signature') from e
+    except TokenInvalidAudienceError as e:
+        raise AuthorizationError('Invalid audience') from e
+    except TokenExpiredSignatureError as e:
+        raise AuthorizationError('Token expired') from e

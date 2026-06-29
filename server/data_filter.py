@@ -9,7 +9,7 @@ from server.logger import logger
 from server.database import db, Post
 
 
-def is_archive_post(record: 'models.AppBskyFeedPost.Record') -> bool:
+def is_archive_post(record: "models.AppBskyFeedPost.Record") -> bool:
     # Sometimes users will import old posts from Twitter/X which con flood a feed with
     # old posts. Unfortunately, the only way to test for this is to look an old
     # created_at date. However, there are other reasons why a post might have an old
@@ -27,15 +27,15 @@ def is_archive_post(record: 'models.AppBskyFeedPost.Record') -> bool:
 
 
 def should_ignore_post(created_post: dict) -> bool:
-    record = created_post['record']
-    uri = created_post['uri']
+    record = created_post["record"]
+    uri = created_post["uri"]
 
     if config.IGNORE_ARCHIVED_POSTS and is_archive_post(record):
-        logger.debug(f'Ignoring archived post: {uri}')
+        logger.debug(f"Ignoring archived post: {uri}")
         return True
 
     if config.IGNORE_REPLY_POSTS and record.reply:
-        logger.debug(f'Ignoring reply post: {uri}')
+        logger.debug(f"Ignoring reply post: {uri}")
         return True
 
     return False
@@ -49,50 +49,50 @@ def operations_callback(ops: defaultdict) -> None:
     # for example, let's create our custom feed that will contain all posts that contains 'python' related text
 
     posts_to_create = []
-    for created_post in ops[models.ids.AppBskyFeedPost]['created']:
-        author = created_post['author']
-        record = created_post['record']
+    for created_post in ops[models.ids.AppBskyFeedPost]["created"]:
+        author = created_post["author"]
+        record = created_post["record"]
 
         post_with_images = isinstance(record.embed, models.AppBskyEmbedImages.Main)
         post_with_video = isinstance(record.embed, models.AppBskyEmbedVideo.Main)
-        inlined_text = record.text.replace('\n', ' ')
-
-        # print all texts just as demo that data stream works
-        logger.debug(
-            f'NEW POST '
-            f'[CREATED_AT={record.created_at}]'
-            f'[AUTHOR={author}]'
-            f'[WITH_IMAGE={post_with_images}]'
-            f'[WITH_VIDEO={post_with_video}]'
-            f': {inlined_text}'
-        )
+        inlined_text = record.text.replace("\n", " ")
 
         if should_ignore_post(created_post):
             continue
 
         # only python-related posts
-        if 'python' in record.text.lower():
+        if "python" in record.text.lower():
+
+            # print all texts just as demo that data stream works
+            logger.debug(
+                "NEW POST "
+                f"[CREATED_AT={record.created_at}]"
+                f"[AUTHOR={author}]"
+                f"[WITH_IMAGE={post_with_images}]"
+                f"[WITH_VIDEO={post_with_video}]"
+                f": {inlined_text}"
+            )
             reply_root = reply_parent = None
             if record.reply:
                 reply_root = record.reply.root.uri
                 reply_parent = record.reply.parent.uri
 
             post_dict = {
-                'uri': created_post['uri'],
-                'cid': created_post['cid'],
-                'reply_parent': reply_parent,
-                'reply_root': reply_root,
+                "uri": created_post["uri"],
+                "cid": created_post["cid"],
+                "reply_parent": reply_parent,
+                "reply_root": reply_root,
             }
             posts_to_create.append(post_dict)
 
-    posts_to_delete = ops[models.ids.AppBskyFeedPost]['deleted']
+    posts_to_delete = ops[models.ids.AppBskyFeedPost]["deleted"]
     if posts_to_delete:
-        post_uris_to_delete = [post['uri'] for post in posts_to_delete]
+        post_uris_to_delete = [post["uri"] for post in posts_to_delete]
         Post.delete().where(Post.uri.in_(post_uris_to_delete)).execute()
-        logger.debug(f'Deleted from feed: {len(post_uris_to_delete)}')
+        logger.debug(f"Deleted from feed: {len(post_uris_to_delete)}")
 
     if posts_to_create:
         with db.atomic():
             for post_dict in posts_to_create:
                 Post.create(**post_dict)
-        logger.debug(f'Added to feed: {len(posts_to_create)}')
+        logger.debug(f"Added to feed: {len(posts_to_create)}")

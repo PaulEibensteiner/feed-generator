@@ -24,28 +24,50 @@ To update your feed's display data (name, avatar, description, etc.), just updat
 
 After successfully running the script, you should be able to see your feed from within the app, as well as share it by embedding a link in a post (similar to a quote post).
 
-## Running the Server
+### Via Tailscale
 
-Install Python 3.7+.
+run
 
-Run `setupvenv.sh` to setup a virtual environment and install the dependencies:
-
-```shell
-./setupvenv.sh
+```
+tailscale funnel 3000
 ```
 
-**Note**: To get value for `FEED_URI` you need to publish the feed first
+and make sure the port (3000) and the returned url correspond with the .env file.
+
+## Running the Server
+
+Install Python 3.10+.
+
+Create a virtual environment and install dependencies with `uv`:
+
+```shell
+uv venv .venv
+source .venv/bin/activate
+uv sync
+```
+
+If you already have a virtual environment active, just run:
+
+```shell
+uv sync
+```
+
+`uv sync` installs the pinned dependencies from `uv.lock`.
+
+**Note**: To get the value for `FEED_URI` you need to publish the feed first.
 
 To run a development Flask server:
 
 ```shell
+export FLASK_APP=server.app
 flask run
 ```
 
-**Warning** The Flask development server is not designed for production use. In production, you should use production WSGI server such as [`waitress`](https://flask.palletsprojects.com/en/stable/deploying/waitress/) behind a reverse proxy such as NGINX instead.
+**Warning** The Flask development server is not designed for production use. In production, you should use a production WSGI server such as [`waitress`](https://flask.palletsprojects.com/en/stable/deploying/waitress/) behind a reverse proxy such as NGINX instead.
 
 ```shell
-pip install waitress
+uv sync
+uv run pip install waitress
 waitress-serve --listen=127.0.0.1:8080 server.app:app
 ```
 
@@ -57,13 +79,22 @@ flask --debug run
 
 **Note**: Duplication of data stream instances in debug mode is fine.
 
-**Warning**: If you want to run server in many workers, you should run Data Stream (Firehose) separately.
+**Warning**: If you want to run the server in many workers, you should run Data Stream (Firehose) separately.
 
 ### Endpoints
 
 - `/.well-known/did.json`
 - `/xrpc/app.bsky.feed.describeFeedGenerator`
 - `/xrpc/app.bsky.feed.getFeedSkeleton`
+
+
+## Checking the Results
+
+Open your browser at:
+
+```
+https://bsky.app/profile/<HANDLE>/feed/<RECORD_NAME>
+```
 
 ## License
 

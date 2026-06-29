@@ -1,5 +1,7 @@
 from . import feed
 
-algos = {
-    feed.uri: feed.handler
-}
+algos = {}
+if feed.uri:
+    algos = {
+        feed.uri: feed.handler
+    }

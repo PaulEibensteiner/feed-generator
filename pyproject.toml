@@ -1,0 +1,21 @@
+[project]
+name = "feed-generator"
+version = "0.1.0"
+description = "Feed generator application"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "atproto==0.0.59",
+  "peewee~=3.16.2",
+  "Flask~=2.3.2",
+  "python-dotenv~=1.0.0",
+]
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
