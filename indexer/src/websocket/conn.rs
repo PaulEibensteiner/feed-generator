@@ -13,7 +13,7 @@ use log::{debug, info};
 use tokio::{net::TcpStream, task};
 use tokio_rustls::{
     rustls::{
-        pki_types::{pem::PemObject, CertificateDer, ServerName},
+        pki_types::{CertificateDer, ServerName},
         ClientConfig, RootCertStore,
     },
     TlsConnector,
@@ -42,11 +42,23 @@ pub async fn connect_tls(
     // prepare tls store
     debug!(target: "indexer", "Creating tls store for certificate: {}", certificate);
     let mut tls_store = RootCertStore::empty();
-    let tls_cert = CertificateDer::from_pem_file(certificate)
-        .with_context(|| format!("Unable to parse certificate from: {}", certificate))?;
-    tls_store
-        .add(tls_cert)
-        .with_context(|| format!("Unable to add certificate to tls store: {}", certificate))?;
+
+    // Load the PEM file. It may be a single root certificate (original default,
+    // ISRG_Root_X1.pem) OR a full CA bundle (e.g. /etc/ssl/certs/ca-bundle.crt
+    // on NixOS, which has hundreds of concatenated PEM blocks). We parse every
+    // certificate in the file and add them all to the root store.
+    let cert_bytes = std::fs::read(certificate)
+        .with_context(|| format!("Unable to read certificate file: {}", certificate))?;
+    let certs: Vec<CertificateDer> = rustls_pemfile::certs(&mut cert_bytes.as_slice())
+        .collect::<Result<_, _>>()
+        .with_context(|| format!("Unable to parse certificates from: {}", certificate))?;
+    if certs.is_empty() {
+        anyhow::bail!("No certificates found in: {}", certificate);
+    }
+    let (added, ignored) = tls_store.add_parsable_certificates(certs);
+    if ignored > 0 {
+        debug!(target: "indexer", "TLS store: added {} root certs, ignored {} unparseable", added, ignored);
+    }
 
     // create tcp connection to server
     debug!(target: "indexer", "Connecting to: {}", host);

@@ -1,0 +1,279 @@
+{
+  description = "Bluesky Feed Generator - NixOS modules and development environment";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    flake-utils.url = "github:numtide/flake-utils";
+    fenix = {
+      url = "github:nix-community/fenix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs =
+    {
+      self,
+      nixpkgs,
+      flake-utils,
+      fenix,
+    }:
+    {
+      # NixOS modules that can be imported in your /etc/nixos/flake.nix
+      nixosModules = {
+        surrealdb-feed = import ./nixos/modules/surrealdb.nix;
+        indexer-feed = import ./nixos/modules/indexer.nix;
+        feed-generator = import ./nixos/modules/feed-generator.nix;
+
+        # Combined module that enables all services with sensible defaults
+        default = { config, lib, ... }:
+        with lib;
+        {
+          imports = [
+            self.nixosModules.surrealdb-feed
+            self.nixosModules.indexer-feed
+            self.nixosModules.feed-generator
+          ];
+
+          config = mkIf config.services.feed-generator.enable {
+            # Configure all three services to work together
+            services.surrealdb-feed = {
+              enable = true;
+              port = 8000;
+              user = "root";
+              pass = "surrealroot";  # Use a stronger password in production!
+              openFirewall = false;  # Set to true if accessing from outside
+            };
+
+            services.indexer-feed = {
+              enable = true;
+              db = "ws://127.0.0.1:8000";
+              username = "root";
+              password = "surrealroot";
+              mode = "jetstream";
+              verbosity = 1;
+            };
+
+            services.feed-generator = {
+              enable = true;
+              port = 8080;
+              surrealdbHost = "127.0.0.1";
+              surrealdbPort = 8000;
+              surrealdbUser = "root";
+              surrealdbPassword = "surrealroot";
+              workers = 1;  # Increase for production
+              openFirewall = true;  # Open to the world for ATProto access
+            };
+
+            networking.firewall.allowedTCPPorts = [ 8080 ];
+          };
+        };
+      };
+
+      # Example NixOS configuration for production
+      nixosConfigurations.feed-server = nixpkgs.lib.nixosSystem {
+        system = "x86_64-linux";
+        modules = [
+          self.nixosModules.default
+          ({ config, lib, ... }: {
+            # Production-specific overrides
+            services.surrealdb-feed.pass = "CHANGE_ME_STRONG_PASSWORD";
+            services.feed-generator.workers = 4;
+            system.stateVersion = "24.11";
+          })
+        ];
+      };
+    } // flake-utils.lib.eachDefaultSystem (
+      system:
+      let
+        pkgs = import nixpkgs {
+          inherit system;
+          overlays = [
+            fenix.overlays.default
+          ];
+          config.allowUnfree = true;
+        };
+
+        # Rust toolchain from fenix - use stable (no ICE bugs)
+        fenixPkgs = fenix.packages.${system};
+        rustToolchain = fenixPkgs.combine [
+          fenixPkgs.stable.toolchain
+          (fenixPkgs.stable.withComponents [
+            "cargo"
+            "clippy"
+            "rust-src"
+            "rustc"
+            "rustfmt"
+          ])
+        ];
+
+        # Python environment - use uv for package management
+        # Only provide base Python, let uv handle the rest
+        pythonEnv = pkgs.python312.withPackages (
+          ps: with ps; [
+            setuptools
+            pip
+          ]
+        );
+
+        # Prebuilt SurrealDB binary fetched from upstream GitHub releases.
+        #
+        # Why we don't use pkgs.surrealdb here:
+        # SurrealDB >= 2.0 is BSL-1.1 licensed, and cache.nixos.org is not
+        # allowed to redistribute BSL binaries. As a result, pkgs.surrealdb
+        # always falls back to a ~10 minute from-source build of SurrealDB
+        # and all of its Rust dependencies. The upstream release tarball is
+        # a static musl binary, so we just download and patch it (seconds).
+        surrealdbPrebuilt =
+          let
+            version = "2.6.1";
+          in
+          pkgs.stdenv.mkDerivation {
+            pname = "surrealdb";
+            inherit version;
+            # Note: filename has 'v' prefix in front of version (surreal-v2.6.1...)
+            src = pkgs.fetchurl {
+              url = "https://github.com/surrealdb/surrealdb/releases/download/v${version}/surreal-v${version}.linux-amd64.tgz";
+              # sha256 published on the v2.6.1 GitHub release page
+              sha256 = "a99ccfbc3b9a6adb32f8e0102011dcf72e1597a36b5bd3c9d95269313da3dd72";
+            };
+            nativeBuildInputs = [ pkgs.autoPatchelfHook ];
+            buildInputs = [ pkgs.stdenv.cc.cc.lib ];
+            dontConfigure = true;
+            dontBuild = true;
+            sourceRoot = ".";
+            installPhase = ''
+              runHook preInstall
+              mkdir -p $out/bin
+              install -Dm755 surreal $out/bin/surreal
+              runHook postInstall
+            '';
+          };
+      in
+      {
+        # Development shell for the entire project
+        #
+        # Attribute placement in mkShell:
+        #   - packages: tools you EXECUTE (rust, surreal, uv, curl, clang, pkg-config)
+        #   - buildInputs: libraries/headers your code LINKS AGAINST (openssl)
+        # See https://nixos.org/manual/nixpkgs/stable/#sec-pkgs-mkShell
+        devShells.default = pkgs.mkShell {
+          LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";
+          RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
+            pkgs.libgcc.lib
+            pkgs.openssl
+          ];
+
+          # Tools you run during development.
+          packages = [
+            # Rust toolchain (cargo, rustc, clippy, rustfmt, ...)
+            rustToolchain
+
+            # Python and uv (project's Python deps are managed by uv, not nix)
+            pythonEnv
+            pkgs.uv
+
+            # C toolchain needed to build native Python/Rust extensions
+            pkgs.pkg-config
+            pkgs.clang
+
+            # SurrealDB for manual testing (prebuilt upstream binary, ~5s to fetch)
+            surrealdbPrebuilt
+
+            # Utilities
+            pkgs.curl
+            pkgs.jq
+          ];
+
+          # Libraries the project links against at build time.
+          buildInputs = [
+            pkgs.openssl
+          ];
+
+          shellHook = ''
+            # Ephemeral SurrealDB for development
+            export SURREAL_DATA_DIR="''${SURREAL_DATA_DIR:-/tmp/surreal-feed-dev}"
+            mkdir -p "$SURREAL_DATA_DIR"
+
+            # Start SurrealDB helper
+            start-db() {
+              local data="''${SURREAL_DATA_DIR:-memory}"
+              if [[ "$data" == "memory" ]]; then
+                data="memory"
+              else
+                data="rocksdb://$data"
+              fi
+              echo "Starting SurrealDB ($data) on 127.0.0.1:8000 ..."
+              surreal start \
+                --user root --pass surrealroot \
+                --bind 127.0.0.1:8000 \
+                "$data"
+            }
+
+            start-db-bg() {
+              (
+                surreal start \
+                  --user root --pass surrealroot \
+                  --bind 127.0.0.1:8000 \
+                  "rocksdb://''${SURREAL_DATA_DIR:-/tmp/surreal-feed-dev}" \
+                  > "''${SURREAL_DATA_DIR:-/tmp/surreal-feed-dev}.log" 2>&1 &
+              )
+              for i in {1..30}; do
+                if curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1; then
+                  echo "SurrealDB is up at ws://127.0.0.1:8000"
+                  return 0
+                fi
+                sleep 0.2
+              done
+              echo "SurrealDB did not become healthy in time"
+              return 1
+            }
+
+            stop-db() {
+              pkill -f "surreal start --user root --pass surrealroot" && \
+                echo "SurrealDB stopped." || echo "SurrealDB was not running."
+            }
+
+            cat <<'EOF'
+╔══════════════════════════════════════════════════════════════════════╗
+║  Feed Generator Development Environment                              ║
+╚══════════════════════════════════════════════════════════════════════╝
+
+SURREAL_DATA_DIR = $SURREAL_DATA_DIR (default: /tmp/surreal-feed-dev)
+
+Database commands:
+  start-db     - Run SurrealDB in foreground (Ctrl+C to stop)
+  start-db-bg  - Start SurrealDB in background
+  stop-db      - Stop background SurrealDB
+
+Indexer (Rust):
+  cd indexer
+  cargo build --release
+  ./target/release/indexer --db ws://127.0.0.1:8000 \
+    --username root --password surrealroot -v
+
+Feed Generator (Python):
+  cd feed-generator
+  uv run --server -m server
+  # or
+  uv run --server python -m server
+
+Production Deployment:
+  1. Add to /etc/nixos/flake.nix:
+     inputs.feed-generator.url = "path:/home/paul/feed-generator";
+     
+  2. Import the module:
+     imports = [ inputs.feed-generator.nixosModules.default ];
+     
+  3. Configure services:
+     services.feed-generator.enable = true;
+     services.surrealdb-feed.pass = "strong_password";
+     
+  4. Rebuild:
+     sudo nixos-rebuild switch --flake /etc/nixos#nixos
+EOF
+          '';
+        };
+      }
+    );
+}

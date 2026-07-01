@@ -13,6 +13,8 @@ hyper-util = "0.1.10"
 
 tokio = { version = "1.43.0", features = ["parking_lot", "rt-multi-thread"] }
 tokio-rustls = "0.26.1"
+# Used to parse multi-cert PEM bundles (e.g. /etc/ssl/certs/ca-bundle.crt on NixOS)
+rustls-pemfile = "2"
 tokio-util = { version = "0.7.13", features = ["io"] }
 
 rsky-pds = { git = "https://github.com/PaulEibensteiner/rsky.git" }

@@ -7,7 +7,7 @@ use log::{info, LevelFilter};
 #[command(about)]
 pub struct Args {
     /// Certificate to check jetstream server against
-    #[arg(short = 'c', long, default_value = "/etc/ssl/certs/ISRG_Root_X1.pem")]
+    #[arg(short = 'c', long, default_value = "/etc/ssl/certs/ca-bundle.crt")]
     pub certificate: String,
     /// Override tokio threadpool size for async operations
     #[arg(long)]
