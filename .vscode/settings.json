@@ -6,7 +6,7 @@
         "dotenv"
     ],
     "python.testing.pytestArgs": [
-        "tests"
+        "feed-generator/tests"
     ],
     "python.testing.unittestEnabled": false,
     "python.testing.pytestEnabled": true,
