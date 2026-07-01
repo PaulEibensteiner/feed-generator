@@ -1,0 +1,36 @@
+# SurrealDB instance for the feed generator.
+#
+# Started detached with:
+#   docker compose -f docker-compose.surreal.yml up -d
+#
+# The indexer (./indexer) and the Python feed server both connect to the
+# endpoint printed below. Credentials come from the environment; defaults are
+# suitable for local development only.
+
+services:
+  surrealdb:
+    # Pinned to v2.6.5 to match the `surrealdb` Rust crate version the indexer
+    # resolves to (2.6.5). A major-version mismatch (e.g. server 3.x vs client
+    # 2.x) breaks the WebSocket subprotocol handshake ("Server sent no
+    # subprotocol"). Re-pin both together when upgrading the client crate.
+    image: surrealdb/surrealdb:v2.6.5
+    container_name: feed-surrealdb
+    restart: unless-stopped
+    # Run as root inside the container. The surrealdb image otherwise runs as a
+    # non-root user that can't write to the bind-mounted host dir under Docker
+    # Desktop / WSL (UID mismatch) -> PermissionDenied creating RocksDB dir.
+    user: "0:0"
+    ports:
+      - "${SURREAL_BIND:-127.0.0.1:8000}:8000"
+    command: >
+      start
+      --user ${SURREAL_USER:-root}
+      --pass ${SURREAL_PASS:-surrealroot}
+      --bind 0.0.0.0:8000
+      rocksdb:/data/surreal.db
+    # Bind-mount a host dir under the project (owned by the host user) instead of a
+    # named volume. The surrealdb image runs as a non-root user by default, and a
+    # Docker-managed named volume is root-owned on the host -> PermissionDenied when
+    # RocksDB tries to create its directory. A bind mount avoids the UID mismatch.
+    volumes:
+      - ./surreal_data:/data
