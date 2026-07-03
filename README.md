@@ -33,16 +33,16 @@ stop-db
 **Build and run Indexer**
 
 ```
-cd indexer
-cargo build --release
-./target/release/indexer --db ws://127.0.0.1:8000 \
+cargo run -- --db ws://127.0.0.1:8000 \
   --username root --password surrealroot -v
 ```
 
-or
+or (takes forever):
 
 ```
-cargo run --release -- --db ws://127.0.0.1:8000 \
+cd indexer
+cargo build --release
+./target/release/indexer --db ws://127.0.0.1:8000 \
   --username root --password surrealroot -v
 ```
 
