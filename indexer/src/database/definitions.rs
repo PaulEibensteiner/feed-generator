@@ -257,50 +257,50 @@ DEFINE FIELD createdAt ON TABLE repost TYPE datetime;
 
 DEFINE TABLE like_count_view TYPE NORMAL AS
 SELECT
-  count() AS c,
-  ->out.id AS out
+  count() AS likeCount,
+  out AS subject
   FROM like
-  GROUP BY out
+  GROUP BY subject
 ;
 
 DEFINE TABLE repost_count_view TYPE NORMAL AS
 SELECT
-  count() AS c,
-  ->out.id AS out
+  count() AS repostCount,
+  out AS subject
   FROM repost
-  GROUP BY out
+  GROUP BY subject
 ;
 
 DEFINE TABLE reply_count_view TYPE NORMAL AS
 SELECT
-  count() AS c,
-  ->out.id AS out
+  count() AS replyCount,
+  out AS subject
   FROM replyto
-  GROUP BY out
+  GROUP BY subject
 ;
 
 DEFINE TABLE quote_count_view TYPE NORMAL AS
 SELECT
-  count() AS c,
-  ->out.id AS out
+  count() AS quoteCount,
+  out AS subject
   FROM quotes
-  GROUP BY out
+  GROUP BY subject
 ;
 
 DEFINE TABLE following_count_view TYPE NORMAL AS
 SELECT
-  count() AS c,
-  ->in.id AS in
+  count() AS followingCount,
+  in AS subject
   FROM follow
-  GROUP BY in
+  GROUP BY subject
 ;
 
 DEFINE TABLE follower_count_view TYPE NORMAL AS
 SELECT
-  count() AS c,
-  ->out.id AS out
+  count() AS followerCount,
+  out AS subject
   FROM follow
-  GROUP BY out
+  GROUP BY subject
 ;
         ", // record<one | two>
     )
