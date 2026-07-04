@@ -116,10 +116,10 @@
               else
                 data="rocksdb://$data"
               fi
-              echo "Starting SurrealDB ($data) on 127.0.0.1:8000 ..."
+              echo "Starting SurrealDB ($data) on $SURREAL_BIND..."
               surreal start \
                 --user root --pass surrealroot \
-                --bind 127.0.0.1:8000 \
+                --bind $SURREAL_BIND \
                 "$data"
             }
 
@@ -128,14 +128,14 @@
               (
                 surreal start \
                   --user root --pass surrealroot \
-                  --bind 127.0.0.1:8000 \
+                  --bind $SURREAL_BIND \
                   "rocksdb://''${SURREAL_DATA_DIR:-/tmp/surreal-indexer-db}" \
                   > "''${SURREAL_DATA_DIR:-/tmp/surreal-indexer-db}.log" 2>&1 &
               )
               # SurrealDB is usually up well under a second on rocksdb.
               for i in {1..30}; do
-                if curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1; then
-                  echo "SurrealDB is up at ws://127.0.0.1:8000"
+                if curl -sf http://$SURREAL_BIND/health >/dev/null 2>&1; then
+                  echo "SurrealDB is up at ws://$SURREAL_BIND"
                   return 0
                 fi
                 sleep 0.2
@@ -153,10 +153,10 @@
             cat <<EOF
  indexer dev shell ready.
    SURREAL_DATA_DIR = $SURREAL_DATA_DIR  (set to 'memory' for an in-memory DB)
-   start-db         – run SurrealDB in the foreground on 127.0.0.1:8000
+   start-db         – run SurrealDB in the foreground on $SURREAL_BIND
    start-db-bg      – start SurrealDB in the background and wait until ready
    stop-db          – stop the backgrounded SurrealDB
-   indexer run cmd  – cargo run --release -- --db ws://127.0.0.1:8000 \\
+   indexer run cmd  – cargo run --release -- --db ws://$SURREAL_BIND \\
                        --username root --password surrealroot
 EOF
           '';

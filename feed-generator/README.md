@@ -54,7 +54,7 @@ uv sync
 
 `uv sync` installs the pinned dependencies from `uv.lock`.
 
-**Note**: To get the value for `FEED_URI` you need to publish the feed first.
+**Note**: To get the value for `SQLITE_FEED_URI` you need to publish the feed first.
 
 To run a development Flask server:
 

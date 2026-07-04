@@ -210,6 +210,21 @@
                 "$data"
             }
 
+            # check db status
+            check-db() {
+              echo 'Checking SurrealDB health...' && curl -sf http://127.0.0.1:8000/health && echo 'SURREAL running' || echo 'SURREAL down'
+            }
+
+            # check indexer status
+            check-indexer() {
+              pgrep -x "indexer" > /dev/null && echo "running" || echo "not running"
+            }
+
+            # check generator status
+            check-generator() {
+              echo "Checking Feed Generator health:" && curl -sf http://127.0.0.1:$FLASK_RUN_PORT && echo '\nFeed Generator running' || echo '\nFeed Generator down'
+            }
+
             start-db-bg() {
               (
                 surreal start \
@@ -245,32 +260,19 @@ Database commands:
   start-db     - Run SurrealDB in foreground (Ctrl+C to stop)
   start-db-bg  - Start SurrealDB in background
   stop-db      - Stop background SurrealDB
+  check-db     - Check if SurrealDB is running
 
 Indexer (Rust):
   cd indexer
-  cargo build --release
-  ./target/release/indexer --db ws://127.0.0.1:8000 \
-    --username root --password surrealroot -v
+  cargo run -- --db "ws://$SURREAL_BIND" \
+  --username $SURREAL_USER --password $SURREAL_PASS -c /etc/ssl/certs/ca-bundle.crt -v
+  check-indexer
 
 Feed Generator (Python):
   cd feed-generator
   uv run --server -m server
   # or
   uv run --server python -m server
-
-Production Deployment:
-  1. Add to /etc/nixos/flake.nix:
-     inputs.feed-generator.url = "path:/home/paul/feed-generator";
-     
-  2. Import the module:
-     imports = [ inputs.feed-generator.nixosModules.default ];
-     
-  3. Configure services:
-     services.feed-generator.enable = true;
-     services.surrealdb-feed.pass = "strong_password";
-     
-  4. Rebuild:
-     sudo nixos-rebuild switch --flake /etc/nixos#nixos
 EOF
           '';
         };

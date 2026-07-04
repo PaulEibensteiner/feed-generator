@@ -241,6 +241,8 @@ DEFINE FIELD createdAt ON TABLE block TYPE datetime;
 
 DEFINE TABLE like SCHEMAFULL TYPE RELATION FROM did TO post|feed|list|starterpack|labeler;
 DEFINE FIELD createdAt ON TABLE like TYPE datetime;
+// very unelegant, data might get out of sync if this value is edited?
+DEFINE FIELD subject_id ON TABLE like VALUE type::string(meta::id(out));
 
 DEFINE TABLE listitem SCHEMAFULL TYPE RELATION FROM list TO did;
 DEFINE FIELD createdAt ON TABLE listitem TYPE datetime;
@@ -258,10 +260,10 @@ DEFINE FIELD createdAt ON TABLE repost TYPE datetime;
 DEFINE TABLE like_count_view TYPE NORMAL AS
 SELECT
   count() AS likeCount,
-  out AS subject
-  FROM like
-  GROUP BY subject
-;
+  out AS subject,
+  subject_id
+FROM like
+GROUP BY subject_id;
 
 DEFINE TABLE repost_count_view TYPE NORMAL AS
 SELECT

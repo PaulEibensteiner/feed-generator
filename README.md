@@ -12,6 +12,8 @@ The system consists of three services:
 
 **Enter the development shell at the project root:**
 
+this is automatically done when using the nix environment
+
 ```bash
 cd /home/paul/feed-generator
 nix develop
@@ -33,8 +35,8 @@ stop-db
 **Build and run Indexer**
 
 ```
-cargo run -- --db ws://127.0.0.1:8000 \
-  --username root --password surrealroot -v
+cargo run -- --db "ws://$SURREAL_BIND" \
+  --username $SURREAL_USER --password $SURREAL_PASS -c /etc/ssl/certs/ca-bundle.crt -v
 ```
 
 or (takes forever):
@@ -42,13 +44,14 @@ or (takes forever):
 ```
 cd indexer
 cargo build --release
-./target/release/indexer --db ws://127.0.0.1:8000 \
-  --username root --password surrealroot -v
+./target/release/indexer --db "ws://SURREAL_BIND" \
+  --username $SURREAL_USER --password $SURREAL_PASS -v
 ```
 
 **Run feed Generator**
 
 ```
+sudo tailscale funnel $FLASK_RUN_PORT
 cd feed-generator
 uv run --project feed-generator python -m server
 ```

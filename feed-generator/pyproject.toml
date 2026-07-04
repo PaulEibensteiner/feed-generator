@@ -9,11 +9,21 @@ dependencies = [
   "peewee~=3.16.2",
   "Flask~=2.3.2",
   "python-dotenv~=1.0.0",
+  "surrealdb",
 ]
 
 [build-system]
 requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
+
+# Explicit package discovery: only `server/` is the importable package.
+# The repo also contains top-level `tests/` and `debug/` dirs which would
+# otherwise trip setuptools flat-layout auto-discovery ("Multiple top-level
+# packages discovered").
+[tool.setuptools.packages.find]
+include = ["server*"]
+exclude = ["tests*", "debug*"]
+
 
 [dependency-groups]
 dev = [

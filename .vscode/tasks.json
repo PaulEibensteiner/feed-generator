@@ -33,6 +33,11 @@
                 "kind": "build",
                 "isDefault": true
             }
+        },
+        {
+            "label": "enter surrealdb cli",
+            "type": "shell",
+            "command": "surreal sql --endpoint $SURREAL_URL --user $SURREAL_USER --pass $SURREAL_PASS --ns $SURREAL_NS --db $SURREAL_DB"
         }
     ]
 }

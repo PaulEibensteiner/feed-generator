@@ -8,7 +8,7 @@ from server.logger import logger
 
 from flask import Flask, jsonify, request
 
-from server.algos import algos
+from server.algos import algos, surreal_algos
 from server.data_filter import operations_callback
 from server.auth import AuthorizationError, validate_auth
 
@@ -45,6 +45,8 @@ def index():
 
 @app.route("/.well-known/did.json", methods=["GET"])
 def did_json():
+    if not config.SERVICE_DID or not config.HOSTNAME:
+        return "", 404
     if not config.SERVICE_DID.endswith(config.HOSTNAME):
         return "", 404
 
@@ -63,11 +65,11 @@ def did_json():
     )
 
 
-if config.FEED_URI:
+if config.SQLITE_FEED_URI or surreal_algos:
 
     @app.route("/xrpc/app.bsky.feed.describeFeedGenerator", methods=["GET"])
     def describe_feed_generator():
-        feeds = [{"uri": uri} for uri in algos.keys()]
+        feeds = [{"uri": uri} for uri in [*algos.keys(), *surreal_algos.keys()]]
         response = {
             "encoding": "application/json",
             "body": {"did": config.SERVICE_DID, "feeds": feeds},
@@ -76,7 +78,8 @@ if config.FEED_URI:
 
 else:
     logger.warning(
-        "FEED_URI is not configured; the describeFeedGenerator endpoint is disabled."
+        "No feeds configured (SQLITE_FEED_URI unset and no surreal feeds); "
+        "the describeFeedGenerator endpoint is disabled."
     )
 
 
@@ -88,8 +91,21 @@ def get_feed_skeleton():
         return "Unauthorized", 401
 
     feed = request.args.get("feed", default=None, type=str)
-    algo = algos.get(feed)
-    if not algo:
+
+    # SurrealDB-backed feeds take the extended (cursor, limit, requester_did)
+    # signature; legacy SQLite algos take (cursor, limit).
+    surreal_algo = surreal_algos.get(feed) if feed is not None else None
+    if surreal_algo is not None:
+        try:
+            cursor = request.args.get("cursor", default=None, type=str)
+            limit = request.args.get("limit", default=20, type=int)
+            body = surreal_algo(cursor, limit, requester_did)
+        except ValueError:
+            return "Malformed cursor", 400
+        return jsonify(body)
+
+    algo = algos.get(feed) if feed is not None else None
+    if algo is None:
         return "Unsupported algorithm", 400
 
     try:
