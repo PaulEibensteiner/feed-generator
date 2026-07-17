@@ -1,0 +1,17 @@
+{
+  "servers": {
+    "SurrealDB": {
+      "type": "stdio",
+      "command": "bash",
+      "args": ["${workspaceFolder}/.vscode/run-surrealmcp.sh"]
+    }
+    // "surrealdb": {
+    //   "type": "http",
+    //   "url": "http://127.0.0.1:8000/mcp",
+    //   "headers": {
+    //     "Authorization": "Basic cm9vdDpzdXJyZWFscm9vdA=="
+    //   }
+    // }
+  },
+  "inputs": []
+}

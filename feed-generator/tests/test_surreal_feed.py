@@ -150,8 +150,10 @@ def _patched_query(rows: list[dict[str, str]]) -> Any:
     return mock.patch.object(surreal, "query", return_value=rows)
 
 
-from server.algos.queries import CATCHUP_QUERY  # noqa: E402
-from server.algos import surreal_feed as _sf  # noqa: E402
+from server.algos.queries import QUERIES
+
+CATCHUP_QUERY = QUERIES["catch-up"]
+from server.algos import surreal_feed as _sf
 
 
 def _build() -> Any:

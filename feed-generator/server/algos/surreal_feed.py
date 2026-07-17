@@ -170,12 +170,7 @@ def _fetch_post_ids(feed_query: FeedQuery, requester_did: str) -> list[str]:
     Returns:
         Ordered list of ``post:<rkey>_<didkey>`` record id strings.
     """
-    variables: dict[str, str] = {}
-    if feed_query.uses_feeduserdid:
-        # queries.dart expects $feeduserdid in the did:<key> form, i.e. the
-        # full record-id "did:<key>" (e.g. did:plc_abc), matching how edges are
-        # written (RELATE did:<key>->...).
-        variables["feeduserdid"] = surreal.did_to_full_key(requester_did)
+    variables: dict[str, str] = {"feeduserdid": surreal.did_to_full_key(requester_did)}
 
     rows = surreal.query(feed_query.sql, variables)
     if not rows:

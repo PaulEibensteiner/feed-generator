@@ -7,6 +7,27 @@ strings that are language-agnostic).
 from __future__ import annotations
 
 from dataclasses import dataclass
+import datetime
+from pathlib import Path
+import subprocess
+from typing import List
+
+QUERY_PATH = Path(__file__).parent / "queries"
+
+
+def validate_and_load_surrealdb_query(query_filename: str):
+    query_file_path = QUERY_PATH / query_filename
+    result = subprocess.run(
+        ["surreal", "validate", str(query_file_path)], capture_output=True, text=True
+    )
+
+    # A non-zero return code means there's a parse/syntax error
+    if result.returncode != 0:
+        raise ValueError(
+            f"SurrealQL Syntax Error in {query_file_path}:\n{result.stderr.strip()}"
+        )
+
+    return query_file_path.read_text(encoding="utf-8")
 
 
 @dataclass(frozen=True)
@@ -17,40 +38,56 @@ class FeedQuery:
         sql: The raw SurrealQL statement (single statement so the blocking
             client returns its result unambiguously; uses a subquery rather than
             ``LET``+multi-statement).
-        uses_feeduserdid: If True, ``$feeduserdid`` appears in ``sql`` and must
-            be bound to the requester's DID in indexer record-id key form
-            (``did:<key>``) before sending. Global feeds have this False.
-        limit: Hard ceiling on candidate rows the query returns before the
-            Python layer paginates. Matches skyfeed's per-feed LIMIT (1000).
         description: Human-readable note for ``docs/surreal_schema.md`` readers.
     """
 
     sql: str
-    uses_feeduserdid: bool
-    limit: int
     description: str
+    variables: dict
 
-
-# Global feed. Posts that recently accumulated likes, ranked most-recent-like
-# first, capped at 1000 candidates (matches skyfeed's hard ceiling). No per-user
-# variables. See docs/surreal_schema.md for why the broken like_count_view is
-# bypassed and the filter moved into a subquery (SurrealDB has no HAVING).
-CATCHUP_QUERY = FeedQuery(
-    sql=(
-        "SELECT subject, likeCount FROM like_count_view WHERE likeCount > 1 AND"
-        " subject.createdAt > (time::now() - 24h) AND record::table(subject) = 'post'"
-        " order by likeCount desc limit 1000;"
-    ),
-    uses_feeduserdid=False,
-    limit=1000,
-    description=(
-        "Global catch-up feed: posts with recent likes, most-recent-like first. "
-        "MVP feed; no per-user variables."
-    ),
-)
 
 # Feed registry keyed by the feed rkey (last path segment of the at:// URI).
 # app.py / __init__.py build the full feed URI from config.SERVICE_DID + rkey.
 QUERIES: dict[str, FeedQuery] = {
-    "catch-up": CATCHUP_QUERY,
+    "catch-up": FeedQuery(
+        sql=validate_and_load_surrealdb_query("catch-up.surql"),
+        description=(
+            "Global catch-up feed: posts with recent likes, most-recent-like first. "
+            "MVP feed; no per-user variables."
+        ),
+        variables={},
+    ),
+    # "discover": FeedQuery(
+    #     sql=validate_and_load_surrealdb_query("discover.surql"),
+    #     description=(
+    #         "Global discover feed: posts with recent likes, most-recent-like first. "
+    #         "MVP feed; no per-user variables."
+    #     ),
+    #     variables={
+    #         "max_like_age": {
+    #             "default": datetime.timedelta(hours=168),
+    #             "type": datetime.timedelta,
+    #         }
+    #     },
+    # ),
+    "additive-weighted": FeedQuery(
+        sql=validate_and_load_surrealdb_query("additive-weighted-retrieval.surql"),
+        description=(
+            "Global additive-weighted feed: posts with recent likes, most-recent-like"
+            " first. MVP feed; no per-user variables."
+        ),
+        variables={
+            "max_seed_age": {
+                "default": datetime.timedelta(hours=168),
+                "type": datetime.timedelta,
+            },
+            "min_recency": {
+                "default": datetime.timedelta(hours=168),
+                "type": datetime.timedelta,
+            },
+            "max_candidates": {"default": 1000, "type": int},
+            "mydid": {"default": None, "type": str},
+            "result_limit": {"default": 10, "type": int},
+        },
+    ),
 }

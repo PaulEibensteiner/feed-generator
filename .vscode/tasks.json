@@ -4,6 +4,18 @@
     "version": "2.0.0",
     "tasks": [
         {
+            "label": "run query",
+            "type": "shell",
+            "command": "uv run --project feed-generator feed-generator/debug/run_surql.py ${relativeFile}",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": {
+                "kind": "test",
+                "isDefault": true
+            }
+        },
+        {
             "label": "start indexer",
             "type": "shell",
             "command": "./target/release/indexer --db ws://127.0.0.1:8000 --username root --password surrealroot",
@@ -20,7 +32,7 @@
         {
             "label": "start database",
             "type": "shell",
-            "command": "/surreal start --user root --pass surrealroot --bind 0.0.0.0:8000 rocksdb:/data/surreal.db"
+            "command": "surreal start --user $SURREAL_USER --pass $SURREAL_PASS --bind $SURREAL_BIND rocksdb://$SURREAL_DATA_DIR"
         },
         {
             "label": "build indexer",

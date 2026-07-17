@@ -166,6 +166,9 @@
 
           # Tools you run during development.
           packages = [
+            # npm
+            pkgs.nodejs            # Provides node and npm
+
             # Rust toolchain (cargo, rustc, clippy, rustfmt, ...)
             rustToolchain
 
@@ -191,18 +194,27 @@
           ];
 
           shellHook = ''
+            # Create a local directory for global npm installations
+            export NPM_CONFIG_PREFIX="$PWD/.npm-global"
+            export PATH="$PWD/.npm-global/bin:$PATH"
+
+            # Automatically install surql-fmt if missing
+            if ! command -v surql-fmt &> /dev/null; then
+              echo "Installing @surrealdb/surql-fmt..."
+              npm install -g @surrealdb/surql-fmt
+            fi
+
+            echo "SurrealDB formatting environment loaded!"
+            echo "npm version: $(npm --version)"
+            echo "surql-fmt version: $(surql-fmt --version)"
+
             # Ephemeral SurrealDB for development
             export SURREAL_DATA_DIR="''${SURREAL_DATA_DIR:-/tmp/surreal-feed-dev}"
             mkdir -p "$SURREAL_DATA_DIR"
 
             # Start SurrealDB helper
             start-db() {
-              local data="''${SURREAL_DATA_DIR:-memory}"
-              if [[ "$data" == "memory" ]]; then
-                data="memory"
-              else
-                data="rocksdb://$data"
-              fi
+              data="rocksdb://$SURREAL_DATA_DIR"
               echo "Starting SurrealDB ($data) on 127.0.0.1:8000 ..."
               surreal start \
                 --user root --pass surrealroot \
@@ -213,6 +225,17 @@
             # check db status
             check-db() {
               echo 'Checking SurrealDB health...' && curl -sf http://127.0.0.1:8000/health && echo 'SURREAL running' || echo 'SURREAL down'
+            }
+
+            run-query() {
+              cat "$1" \
+                | tr '\n' ' ' \
+                | surreal sql \
+                --namespace $SURREAL_NS \
+                --database $SURREAL_DB \
+                --username $SURREAL_USER \
+                --password $SURREAL_PASS \
+                --hide-welcome
             }
 
             # check indexer status
@@ -226,6 +249,8 @@
             }
 
             start-db-bg() {
+              # Set a hard/soft virtual memory limit of 10GB (values in KB) for the active shell session
+              # ulimit -v 10485760
               (
                 surreal start \
                   --user root --pass surrealroot \
@@ -261,6 +286,7 @@ Database commands:
   start-db-bg  - Start SurrealDB in background
   stop-db      - Stop background SurrealDB
   check-db     - Check if SurrealDB is running
+  run-query(path) - Run a SurrealQL query from a file
 
 Indexer (Rust):
   cd indexer
@@ -273,6 +299,9 @@ Feed Generator (Python):
   uv run --server -m server
   # or
   uv run --server python -m server
+
+to format surrealdb files use:
+  surqlfmt --write filename
 EOF
           '';
         };

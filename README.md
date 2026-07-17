@@ -24,6 +24,7 @@ This gives you:
 - Python 3.11 + uv
 - SurrealDB binary
 - All system dependencies
+- NPM and the [surreal formatter](https://surrealdb.com/docs/reference/cli/formatter/overview)
 
 **Start/Stop SurrealDB in Background**
 
@@ -51,9 +52,11 @@ cargo build --release
 **Run feed Generator**
 
 ```
-sudo tailscale funnel $FLASK_RUN_PORT
+sudo tailscale funnel reset
+sudo tailscale serve reset
+sudo tailscale funnel --bg $FLASK_RUN_PORT
 cd feed-generator
-uv run --project feed-generator python -m server
+uv run flask run
 ```
 
 
