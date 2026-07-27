@@ -124,11 +124,16 @@ async fn manage_ws(
                 trace!(target: "indexer", "Received text message: {}", msg.payload.len());
                 let text = String::from_utf8(msg.payload.to_vec())
                     .context("Failed to decode text message")?;
+                
+                if text.contains("pdbench-") {
+                    // Skip processing this event entirely
+                    continue;
+                }
 
                 let res = handler::handle_message(&state, text, update_cursor).await;
 
                 if res.is_err() {
-                    warn!("error while handling {:#}", res.unwrap_err());
+                    warn!("error while handling: {:#}", res.unwrap_err());
                 }
             }
         };

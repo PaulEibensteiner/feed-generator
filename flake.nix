@@ -125,16 +125,16 @@
         # a static musl binary, so we just download and patch it (seconds).
         surrealdbPrebuilt =
           let
-            version = "2.6.1";
+            version = "3.2.0";
           in
           pkgs.stdenv.mkDerivation {
             pname = "surrealdb";
             inherit version;
-            # Note: filename has 'v' prefix in front of version (surreal-v2.6.1...)
+            # Note: filename has 'v' prefix in front of version (surreal-v3.2.0...)
             src = pkgs.fetchurl {
               url = "https://github.com/surrealdb/surrealdb/releases/download/v${version}/surreal-v${version}.linux-amd64.tgz";
-              # sha256 published on the v2.6.1 GitHub release page
-              sha256 = "a99ccfbc3b9a6adb32f8e0102011dcf72e1597a36b5bd3c9d95269313da3dd72";
+              # sha256 published on the v3.2.0 GitHub release page
+              sha256 = "sha256:9c0a9ae29444f3b144a1261fc923116b0e10a3cbadc478cabc9009b3beb9bb3a";
             };
             nativeBuildInputs = [ pkgs.autoPatchelfHook ];
             buildInputs = [ pkgs.stdenv.cc.cc.lib ];
@@ -207,102 +207,6 @@
             echo "SurrealDB formatting environment loaded!"
             echo "npm version: $(npm --version)"
             echo "surql-fmt version: $(surql-fmt --version)"
-
-            # Ephemeral SurrealDB for development
-            export SURREAL_DATA_DIR="''${SURREAL_DATA_DIR:-/tmp/surreal-feed-dev}"
-            mkdir -p "$SURREAL_DATA_DIR"
-
-            # Start SurrealDB helper
-            start-db() {
-              data="rocksdb://$SURREAL_DATA_DIR"
-              echo "Starting SurrealDB ($data) on 127.0.0.1:8000 ..."
-              surreal start \
-                --user root --pass surrealroot \
-                --bind 127.0.0.1:8000 \
-                "$data"
-            }
-
-            # check db status
-            check-db() {
-              echo 'Checking SurrealDB health...' && curl -sf http://127.0.0.1:8000/health && echo 'SURREAL running' || echo 'SURREAL down'
-            }
-
-            run-query() {
-              cat "$1" \
-                | tr '\n' ' ' \
-                | surreal sql \
-                --namespace $SURREAL_NS \
-                --database $SURREAL_DB \
-                --username $SURREAL_USER \
-                --password $SURREAL_PASS \
-                --hide-welcome
-            }
-
-            # check indexer status
-            check-indexer() {
-              pgrep -x "indexer" > /dev/null && echo "running" || echo "not running"
-            }
-
-            # check generator status
-            check-generator() {
-              echo "Checking Feed Generator health:" && curl -sf http://127.0.0.1:$FLASK_RUN_PORT && echo '\nFeed Generator running' || echo '\nFeed Generator down'
-            }
-
-            start-db-bg() {
-              # Set a hard/soft virtual memory limit of 10GB (values in KB) for the active shell session
-              # ulimit -v 10485760
-              (
-                surreal start \
-                  --user root --pass surrealroot \
-                  --bind 127.0.0.1:8000 \
-                  "rocksdb://''${SURREAL_DATA_DIR:-/tmp/surreal-feed-dev}" \
-                  > "''${SURREAL_DATA_DIR:-/tmp/surreal-feed-dev}.log" 2>&1 &
-              )
-              for i in {1..30}; do
-                if curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1; then
-                  echo "SurrealDB is up at ws://127.0.0.1:8000"
-                  return 0
-                fi
-                sleep 0.2
-              done
-              echo "SurrealDB did not become healthy in time"
-              return 1
-            }
-
-            stop-db() {
-              pkill -f "surreal start --user root --pass surrealroot" && \
-                echo "SurrealDB stopped." || echo "SurrealDB was not running."
-            }
-
-            cat <<'EOF'
-╔══════════════════════════════════════════════════════════════════════╗
-║  Feed Generator Development Environment                              ║
-╚══════════════════════════════════════════════════════════════════════╝
-
-SURREAL_DATA_DIR = $SURREAL_DATA_DIR (default: /tmp/surreal-feed-dev)
-
-Database commands:
-  start-db     - Run SurrealDB in foreground (Ctrl+C to stop)
-  start-db-bg  - Start SurrealDB in background
-  stop-db      - Stop background SurrealDB
-  check-db     - Check if SurrealDB is running
-  run-query(path) - Run a SurrealQL query from a file
-
-Indexer (Rust):
-  cd indexer
-  cargo run -- --db "ws://$SURREAL_BIND" \
-  --username $SURREAL_USER --password $SURREAL_PASS -c /etc/ssl/certs/ca-bundle.crt -v
-  check-indexer
-
-Feed Generator (Python):
-  cd feed-generator
-  uv run --server -m server
-  # or
-  uv run --server python -m server
-
-to format surrealdb files use:
-  surqlfmt --write filename
-EOF
           '';
         };
       }

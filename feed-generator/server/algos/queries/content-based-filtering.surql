@@ -2,17 +2,17 @@
 -- Bound by server/surreal_feed.py: $mydid = "did:<didkey>" record id.
 -- Configurable variables (excluding $mydid, see chat for defaults):
 -- $max_seed_age    -- how far back to mine seed tags/langs/links/authors
--- $min_recency       -- only consider candidates more recent than (now - this)
+-- $max_age       -- only consider candidates more recent than (now - this)
 
 LET $max_seed_age = "365d";
-LET $min_recency = "500d";
+LET $max_age = "500d";
 LET $max_candidates = 1000;
 
 LET $mydid = "did:plc_3dtmpcr2i7pcm57m7lfxbipj";
 LET $result_limit = 10;
 
 LET $max_seed_age = <duration>$max_seed_age;
-LET $min_recency = <duration>$min_recency;
+LET $max_age = <duration>$max_age;
 LET $mydid = <record>$mydid;
 
 -- How to run this surrealdb file from command line while filling variables: 
@@ -48,7 +48,7 @@ LET $candidates = {
     FROM post
     WHERE root IS NONE
         AND author != $mydid
-        AND createdAt > (time::now() - $min_recency)
+        AND createdAt > (time::now() - $max_age)
         AND $already_liked CONTAINSNOT id
     LIMIT $max_candidates;
 };

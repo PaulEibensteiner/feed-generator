@@ -4,10 +4,10 @@
 -- Bound by server/surreal_feed.py: $mydid = "did:<didkey>" record id.
 -- Configurable variables (excluding $mydid, see chat for defaults):
 -- $max_seed_age    -- how far back to mine seed tags/langs/links/authors
--- $min_recency       -- only consider candidates more recent than (now - this)
+-- $max_age       -- only consider candidates more recent than (now - this)
 
 -- LET $max_seed_age = "365d";
--- LET $min_recency = "500d";
+-- LET $max_age = "500d";
 -- LET $max_candidates = 1000;
 
 -- LET $mydid = "did:plc_3dtmpcr2i7pcm57m7lfxbipj";
@@ -22,8 +22,8 @@
 
 -- Minimum-score thresholds: a candidate scoring below ANY of these on the
 -- corresponding term is dropped entirely (not just down-weighted). Recency
--- has no separate threshold param -- $min_recency (above) already bounds it,
--- since candidates are pre-filtered to createdAt > now - $min_recency, which
+-- has no separate threshold param -- $max_age (above) already bounds it,
+-- since candidates are pre-filtered to createdAt > now - $max_age, which
 -- guarantees recency_score > 0. Popularity's floor is expressed as a raw
 -- like count ($min_likes), not a normalised score, so it can be pushed down
 -- into the candidate-selection WHERE clause (via the pre-aggregated
@@ -35,7 +35,7 @@
 -- LET $min_likes = 0
 
 LET $max_seed_age = <duration>$max_seed_age;
-LET $min_recency = <duration>$min_recency;
+LET $max_age = <duration>$max_age;
 LET $mydid = <record>$mydid;
 LET $content_based_weight = <float>$content_based_weight;
 LET $collaborative_weight = <float>$collaborative_weight;
@@ -78,14 +78,14 @@ LET $followed = (SELECT VALUE out FROM $mydid->follow) ?? [];
 LET $candidates = {
     LET $already_liked = (
         SELECT out FROM $mydid->(like WHERE
-          createdAt > (time::now() - $min_recency)
+          createdAt > (time::now() - $max_age)
           AND meta::tb(out) = 'post'
         )
     ).out;
 
     LET $already_reposted = (
       SELECT out FROM $mydid->(repost WHERE
-        createdAt > (time::now() - $min_recency)
+        createdAt > (time::now() - $max_age)
       )
     ).out ?? [];
 
@@ -108,7 +108,7 @@ LET $candidates = {
     FROM post
     WHERE root IS NONE
         AND author != $mydid
-        AND createdAt > (time::now() - $min_recency)
+        AND createdAt > (time::now() - $max_age)
         AND $already_liked CONTAINSNOT id
         AND $already_reposted CONTAINSNOT id
         -- Performance: push the popularity floor down into candidate
@@ -180,7 +180,7 @@ LET $seed_authors = array::distinct(
 --   2. curator_score = |overlap with me| / |curator's total post-likes|
 --      (within $max_seed_age -- the same recency horizon used for my own
 --      seed vocabulary).
---   3. Find other posts these curators liked since $min_recency, excluding
+--   3. Find other posts these curators liked since $max_age, excluding
 --      posts I already liked myself.
 --   4. For each such post, sum the curator_scores of every curator who liked
 --      it, then normalise by the maximum raw sum across all posts so the
@@ -256,12 +256,12 @@ LET $curator_scores_base_deduped = SELECT * FROM $curator_scores_base
 
 LET $curator_scores = array::flatten([$curator_scores_base_deduped, $followed_curator_scores]);
 
--- STEP 3: other posts my curators liked since $min_recency, excluding posts
+-- STEP 3: other posts my curators liked since $max_age, excluding posts
 -- I already liked myself.
 LET $curator_other_likes = SELECT in AS curator, out AS post FROM like
   WHERE in IN (SELECT VALUE curator FROM $curator_scores)
     AND out IN (SELECT VALUE id FROM $candidates)
-    AND createdAt > (time::now() - $min_recency);
+    AND createdAt > (time::now() - $max_age);
 
 -- STEP 4: attach each row's curator_score, sum per post, then normalise.
 LET $scored_likes = SELECT
@@ -349,12 +349,12 @@ LET $scored_candidates = SELECT
   -- for any author who has authored at least this candidate post.
   (1.0 / <float>post_count) AS inverse_posting_score,
   -- recency_score: linear decay from 1.0 (just posted) to 0.0 (posted
-  -- exactly $min_recency ago -- the candidate-selection boundary, so
+  -- exactly $max_age ago -- the candidate-selection boundary, so
   -- real candidates always score > 0). Guarded against createdAt
   -- appearing to be in the future (clock skew / same-instant race),
   -- since SurrealDB errors on negative durations rather than clamping.
   (IF createdAt > time::now() THEN 0.0
-   ELSE 1.0 - (<float>duration::secs(time::now() - createdAt) / <float>duration::secs($min_recency))
+   ELSE 1.0 - (<float>duration::secs(time::now() - createdAt) / <float>duration::secs($max_age))
    END) AS recency_score,
   -- popularity_score: post_likes / likes_max, where likes_max is the
   -- maximum like_count among $candidates (computed once below, not
@@ -364,7 +364,7 @@ LET $scored_candidates = SELECT
   createdAt
 FROM $candidates;
 
-SELECT
+(SELECT
   id,
   content_based_score * $content_based_weight
     + collaborative_score * $collaborative_weight
@@ -381,6 +381,6 @@ FROM (
     AND inverse_posting_score >= $min_inverse_posting_score
 )
 ORDER BY score DESC, createdAt DESC
-LIMIT $result_limit;
+LIMIT $result_limit).id;
 
 

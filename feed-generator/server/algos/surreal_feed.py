@@ -17,6 +17,8 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from surrealdb import RecordID
+
 from server import config, surreal
 from server.algos.queries import FeedQuery
 from server.logger import logger
@@ -72,7 +74,7 @@ _cache = _FeedCache(config.SURREAL_FEED_CACHE_TTL)
 
 
 def build_surreal_feed_skeleton(
-    feed_uri: str, feed_query: FeedQuery
+    feed_uri: str, feed_query: type[FeedQuery]
 ) -> SkeletonBuilder:
     """Return a skeleton-builder closure for one SurrealDB-backed feed.
 
@@ -157,7 +159,7 @@ def _decode_cursor(cursor: Optional[str]) -> int:
     return offset
 
 
-def _fetch_post_ids(feed_query: FeedQuery, requester_did: str) -> list[str]:
+def _fetch_post_ids(feed_query: type[FeedQuery], requester_did: str) -> list[str]:
     """Run the feed's SurrealQL and flatten the result to a list of post ids.
 
     Binds ``$feeduserdid`` to the requester's DID in indexer record-id key form
@@ -170,21 +172,23 @@ def _fetch_post_ids(feed_query: FeedQuery, requester_did: str) -> list[str]:
     Returns:
         Ordered list of ``post:<rkey>_<didkey>`` record id strings.
     """
-    variables: dict[str, str] = {"feeduserdid": surreal.did_to_full_key(requester_did)}
+    query = feed_query.model_construct()
+    variables: dict[str, str] = query.variables.model_dump(mode="json")
 
-    rows = surreal.query(feed_query.sql, variables)
-    if not rows:
-        logger.debug(
-            "surreal query returned no rows for feed (uses_feeduserdid=%s)",
-            feed_query.uses_feeduserdid,
-        )
+    variables.update({"feeduserdid": surreal.did_to_full_key(requester_did)})
+
+    variables.update({"max_age": "365d"})
+
+    result_list = surreal.query(query.sql, variables)
+    if not result_list:
+        logger.warning("surreal query returned no rows for feed")
         return []
 
-    post_ids: list[str] = []
-    for row in rows:
-        subject = row.get("subject") if isinstance(row, dict) else row
-        if subject is None:
-            continue
-        # subject may be a surrealdb RecordID object or a plain string.
-        post_ids.append(str(subject))
+    try:
+        for result in result_list:
+            assert isinstance(result, RecordID)
+        post_ids = [str(result) for result in result_list]
+    except Exception as exc:
+        logger.exception("Failed to flatten surreal query result to post ids")
+        return []
     return post_ids

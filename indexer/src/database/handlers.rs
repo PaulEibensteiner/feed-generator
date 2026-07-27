@@ -10,7 +10,8 @@ use atrium_api::{
 };
 use chrono::Utc;
 use log::info;
-use surrealdb::{engine::any::Any, RecordId, Surreal};
+use surrealdb::types::{RecordId, SerdeWrapper, ToSql};
+use surrealdb::{engine::any::Any, Surreal};
 
 use crate::websocket::events::{Commit, Kind};
 
@@ -143,7 +144,7 @@ pub async fn on_commit_event_createorupdate(
 
             let query = format!(
                 "RELATE did:{}->follow->did:{} SET id = '{}', createdAt = {};",
-                from, to, id, created_at
+                from, to, id, created_at.to_sql()
             );
 
             let _ = db.query(query).await?;
@@ -157,7 +158,7 @@ pub async fn on_commit_event_createorupdate(
 
             let query = format!(
                 "RELATE did:{}->like->{} SET id = '{}', createdAt = {};",
-                from, to, id, created_at
+                from, to.to_sql(), id, created_at.to_sql()
             );
 
             let _ = db.query(query).await?;
@@ -171,7 +172,7 @@ pub async fn on_commit_event_createorupdate(
 
             let query = format!(
                 "RELATE did:{}->repost->{} SET id = '{}', createdAt = {};",
-                from, to, id, created_at
+                from, to.to_sql(), id, created_at.to_sql()
             );
 
             let _ = db.query(query).await?;
@@ -185,7 +186,7 @@ pub async fn on_commit_event_createorupdate(
 
             let query = format!(
                 "RELATE did:{}->block->did:{} SET id = '{}', createdAt = {};",
-                from, to, id, created_at
+                from, to, id, created_at.to_sql()
             );
 
             let _ = db.query(query).await?;
@@ -199,7 +200,7 @@ pub async fn on_commit_event_createorupdate(
 
             let query = format!(
                 "RELATE did:{}->listblock->{} SET id = '{}', createdAt = {};",
-                from, to, id, created_at
+                from, to.to_sql(), id, created_at.to_sql()
             );
 
             let _ = db.query(query).await?;
@@ -215,7 +216,7 @@ pub async fn on_commit_event_createorupdate(
 
             let query = format!(
                 "RELATE {}->listitem->did:{} SET id = '{}', createdAt = {};",
-                from, to, id, created_at
+                from.to_sql(), to, id, created_at.to_sql()
             );
 
             let _ = db.query(query).await?;
@@ -224,7 +225,7 @@ pub async fn on_commit_event_createorupdate(
             let did_key = utils::did_to_key(did.as_str())?;
             let id = format!("{}_{}", rkey.as_str(), did_key);
             let feed = BskyFeed {
-                author: RecordId::from_table_key("did", did_key),
+                author: RecordId::new("did", did_key),
                 avatar: None, // TODO implement
                 created_at: utils::extract_dt(&d.created_at)?,
                 description: d.description.clone(),
@@ -263,7 +264,7 @@ pub async fn on_commit_event_createorupdate(
             let id = format!("{}_{}", rkey.as_str(), did_key);
             let _: Option<Record> = db
                 .upsert(("lex_app_bsky_feed_threadgate", id))
-                .content(d)
+                .content(SerdeWrapper(d))
                 .await?;
         }
         KnownRecord::AppBskyGraphStarterpack(d) => {
@@ -271,7 +272,7 @@ pub async fn on_commit_event_createorupdate(
             let id = format!("{}_{}", rkey.as_str(), did_key);
             let _: Option<Record> = db
                 .upsert(("lex_app_bsky_graph_starterpack", id))
-                .content(d)
+                .content(SerdeWrapper(d))
                 .await?;
         }
         KnownRecord::AppBskyFeedPostgate(d) => {
@@ -279,7 +280,7 @@ pub async fn on_commit_event_createorupdate(
             let id = format!("{}_{}", rkey.as_str(), did_key);
             let _: Option<Record> = db
                 .upsert(("lex_app_bsky_feed_postgate", id))
-                .content(d)
+                .content(SerdeWrapper(d))
                 .await?;
         }
         KnownRecord::ChatBskyActorDeclaration(d) => {
@@ -287,7 +288,7 @@ pub async fn on_commit_event_createorupdate(
             let id = format!("{}_{}", rkey.as_str(), did_key);
             let _: Option<Record> = db
                 .upsert(("lex_chat_bsky_actor_declaration", id))
-                .content(d)
+                .content(SerdeWrapper(d))
                 .await?;
         }
         KnownRecord::AppBskyLabelerService(d) => {
@@ -295,7 +296,7 @@ pub async fn on_commit_event_createorupdate(
             let id = format!("{}_{}", rkey.as_str(), did_key);
             let _: Option<Record> = db
                 .upsert(("lex_app_bsky_labeler_service", id))
-                .content(d)
+                .content(SerdeWrapper(d))
                 .await?;
         }
         KnownRecord::AppBskyFeedPost(d) => {
@@ -371,11 +372,11 @@ pub async fn on_commit_event_createorupdate(
             }
 
             if let Some(r) = &record {
-                if r.table() == "post" {
+                if r.table.as_str() == "post" {
                     let query = format!(
                         "RELATE post:{}->quotes->post:{} SET id = '{}';",
                         id,
-                        r.key(),
+                        r.key.to_sql(),
                         id
                     );
 
@@ -389,7 +390,8 @@ pub async fn on_commit_event_createorupdate(
                         match feature {
                             atrium_api::types::Union::Refs(refs) => match refs {
                                 MainFeaturesItem::Mention(m) => {
-                                    mentions.push(("did", did_to_key(m.did.as_str())?).into());
+                                    mentions
+                                        .push(RecordId::new("did", did_to_key(m.did.as_str())?));
                                 }
                                 MainFeaturesItem::Link(l) => {
                                     links.push(l.uri.clone());
@@ -409,7 +411,7 @@ pub async fn on_commit_event_createorupdate(
             }
 
             let post = BskyPost {
-                author: RecordId::from_table_key("did", did_key.clone()),
+                author: RecordId::new("did", did_key.clone()),
                 bridgy_original_url: None,
                 via: None,
                 created_at: utils::extract_dt(&d.created_at)?,
@@ -461,7 +463,7 @@ pub async fn on_commit_event_createorupdate(
                 let query2 = format!(
                     "RELATE post:{}->replyto->{} SET id = '{}';",
                     id,
-                    parent.unwrap(),
+                    parent.unwrap().to_sql(),
                     id
                 );
                 let _ = db.query(query2).await?;

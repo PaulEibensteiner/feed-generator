@@ -19,25 +19,25 @@ import threading
 from typing import Any, Optional, Protocol, Union, runtime_checkable
 
 import surrealdb
+from surrealdb.errors import parse_query_error
 
 from server import config
 from server.logger import logger
 
+# @runtime_checkable
+# class SurrealConnection(Protocol):
+#     """Structural type for the subset of the surrealdb blocking client we use.
 
-@runtime_checkable
-class SurrealConnection(Protocol):
-    """Structural type for the subset of the surrealdb blocking client we use.
+#     The official ``surrealdb`` package exposes ``Surreal(url)`` as a factory
+#     whose return type is a union of connection classes with no shared base, so
+#     we type against this Protocol instead (composition, not inheritance).
+#     """
 
-    The official ``surrealdb`` package exposes ``Surreal(url)`` as a factory
-    whose return type is a union of connection classes with no shared base, so
-    we type against this Protocol instead (composition, not inheritance).
-    """
+#     def signin(self, vars: dict[str, Any]) -> Any: ...
 
-    def signin(self, vars: dict[str, Any]) -> Any: ...
+#     def use(self, namespace: str, database: str) -> Any: ...
 
-    def use(self, namespace: str, database: str) -> Any: ...
-
-    def query(self, sql: str, vars: Optional[dict[str, Any]] = None) -> Any: ...
+#     def query_raw(self, sql: str, vars: Optional[dict[str, Any]] = None) -> Any: ...
 
 
 # The union the factory actually returns; used only to annotate the harness.
@@ -52,10 +52,10 @@ SurrealConnectionType = Union[
 # process; we guard construction with a lock so two threads never race to open
 # two sockets.
 _db_lock = threading.Lock()
-_db: Optional[SurrealConnection] = None
+_db: Optional[SurrealConnectionType] = None
 
 
-def get_db() -> SurrealConnection:
+def get_db() -> SurrealConnectionType:
     """Return the lazily-created, signed-in SurrealDB singleton connection.
 
     Logs and raises :class:`RuntimeError` if Surreal feeds are disabled in config
@@ -103,7 +103,13 @@ def query(sql: str, vars: Optional[dict[str, Any]] = None) -> Any:
     """
     db = get_db()
     try:
-        return db.query(sql, vars or {})
+        response = db.query_raw(sql, vars or {})
+        db.check_response_for_error(response, "query")
+        db.check_response_for_result(response, "query")
+        result = response["result"][-1]
+        if result.get("status") == "ERR":
+            raise parse_query_error(result)
+        return result["result"]
     except Exception as exc:  # noqa: BLE001 - log + re-raise as RuntimeError
         logger.exception("SurrealQL query failed: %s", sql)
         raise RuntimeError(f"SurrealQL query failed: {exc}") from exc

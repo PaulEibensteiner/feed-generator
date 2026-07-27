@@ -14,6 +14,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+use surrealdb::types::{SurrealValue, ToSql};
 use surrealdb::{engine::any::Any, Surreal};
 use tokio::sync::Semaphore;
 
@@ -71,13 +72,13 @@ pub async fn start_full_repo_indexer(db: Surreal<Any>, max_tasks: usize) -> anyh
             continue;
         }
 
-        anchor = format!("{}", likes_res.last().unwrap().id.key());
+        anchor = likes_res.last().unwrap().id.key.to_sql();
 
         let mut dids: BTreeSet<String> = BTreeSet::new();
 
         for like in likes_res {
             for record_id in vec![like.from, like.to] {
-                let did = unsafe_user_key_to_did(&format!("{}", record_id.key()));
+                let did = unsafe_user_key_to_did(&record_id.key.to_sql());
                 if !processed_dids.contains(&did) {
                     dids.insert(did.clone());
                     processed_dids.insert(did);
@@ -95,14 +96,16 @@ pub async fn start_full_repo_indexer(db: Surreal<Any>, max_tasks: usize) -> anyh
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, SurrealValue)]
 struct BskyFollowRes {
     #[serde(rename = "in")]
-    pub from: surrealdb::RecordId,
+    #[surreal(rename = "in")]
+    pub from: surrealdb::types::RecordId,
     #[serde(rename = "out")]
-    pub to: surrealdb::RecordId,
+    #[surreal(rename = "out")]
+    pub to: surrealdb::types::RecordId,
 
-    pub id: surrealdb::RecordId,
+    pub id: surrealdb::types::RecordId,
 }
 
 #[derive(Debug)]
@@ -156,7 +159,7 @@ async fn index_repo(state: &Arc<SharedState>, did: &String) -> anyhow::Result<()
     let did_key = crate::database::utils::did_to_key(did.as_str())?;
 
     {
-        let li: Option<LastIndexedTimestamp> = state.db.select(("li_did", &did_key)).await?;
+        let li: Option<LastIndexedTimestamp> = state.db.select(("li_did", did_key.as_str())).await?;
         if li.is_some() {
             // debug!("skip {}", did);
             return Ok(());
@@ -297,9 +300,9 @@ pub struct NodeData {
 }
 
 /// Database struct for a repo indexing timestamp
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, SurrealValue)]
 pub struct LastIndexedTimestamp {
     pub time_us: u64,
-    pub time_dt: surrealdb::Datetime,
+    pub time_dt: surrealdb::types::Datetime,
     pub error: Option<String>,
 }

@@ -24,9 +24,9 @@ from pathlib import Path
 
 import pytest
 
-from server.algos.queries import QUERIES
+from server.algos.queries import QUERIES, AdditiveWeighted
 
-ADDITIVE_WEIGHTED_SQL = QUERIES["additive-weighted"].sql
+ADDITIVE_WEIGHTED_SQL = AdditiveWeighted().sql
 
 os.environ.setdefault("HOSTNAME", "localhost")
 os.environ["SURREAL_FEEDS"] = "true"
@@ -48,7 +48,7 @@ FEED_USER = "plc_alice"
 # established before their introduction remain unchanged.
 DEFAULT_PARAMS = {
     "max_seed_age": "365d",
-    "min_recency": "500d",
+    "max_age": "500d",
     "max_candidates": 1000,
     "mydid": "did:" + FEED_USER,
     "result_limit": 10,
@@ -122,7 +122,8 @@ def db():
     results = db.query_raw(fixture_sql)["result"]
     for result in results:
         assert result["status"] == "OK"
-    assert [result["result"][0].popitem()[1] for result in results[-8:]] == [
+    results = [result["result"][0].popitem()[1] for result in results[-8:]]
+    assert results == [
         12,
         5,
         17,
@@ -286,25 +287,12 @@ def test_intersection_totals_across_candidates(db) -> None:
 
 
 def test_final_ranked_feed_is_non_empty(db) -> None:
-    """Run the unmodified .surql file end-to-end; assert it returns scored posts.
-
-    The final SELECT of the query file must yield a non-empty list where every
-    row carries a non-negative float score. NOTE: each individual score term
-    (content_based/collaborative/following/inverse_posting/recency/popularity)
-    is guaranteed to be in [0, 1], but the blended "score" is a raw weighted
-    sum, NOT renormalised -- it only stays within [0, 1] if the configured
-    weights themselves sum to <= 1. With DEFAULT_PARAMS the weights sum to 1.7,
-    so score can exceed 1.0 in principle (though it doesn't for this toy data).
-    """
-    ranked = _run_pipeline(db, "")  # the file already ends in a SELECT
-    assert isinstance(ranked, list)
-    assert ranked, "scored feed must not be empty"
-    for row in ranked:
-        assert "score" in row, row
-        # int is rejected: the function now divides by 4 via float maths, so
-        # integer 0/1 can no longer be returned even on exact boundaries.
-        assert isinstance(row["score"], float), row
-        assert row["score"] >= 0.0, f"score is negative: {row}"
+    """Run the unmodified .surql file end-to-end; assert it returns record ids."""
+    results_list = _run_pipeline(db, "")  # the file already ends in a SELECT
+    assert isinstance(results_list, list)
+    assert results_list, "scored feed must not be empty"
+    for result in results_list:
+        assert isinstance(result, surrealdb.RecordID)
 
 
 def test_score_range_with_pure_float_pipeline(db) -> None:

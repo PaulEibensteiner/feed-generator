@@ -6,7 +6,7 @@
         {
             "label": "run query",
             "type": "shell",
-            "command": "uv run --project feed-generator feed-generator/debug/run_surql.py ${relativeFile}",
+            "command": "uv run --project feed-generator feed-generator/debug/run_surql.py ${relativeFile} ${input:chooseNamespace} ${input:chooseDatabase}",
             "options": {
                 "cwd": "${workspaceFolder}"
             },
@@ -16,40 +16,109 @@
             }
         },
         {
-            "label": "start indexer",
-            "type": "shell",
-            "command": "./target/release/indexer --db ws://127.0.0.1:8000 --username root --password surrealroot",
-            "presentation": {
-                "echo": true,
-                "reveal": "always",
-                "focus": false,
-                "panel": "shared"
-            },
-            "options": {
-                "cwd": "${workspaceFolder}/indexer"
-            },
-        },
-        {
-            "label": "start database",
-            "type": "shell",
-            "command": "surreal start --user $SURREAL_USER --pass $SURREAL_PASS --bind $SURREAL_BIND rocksdb://$SURREAL_DATA_DIR"
-        },
-        {
-            "label": "build indexer",
-            "type": "shell",
-            "command": "cargo build --release",
-            "options": {
-                "cwd": "${workspaceFolder}/indexer"
-            },
-            "group": {
-                "kind": "build",
-                "isDefault": true
-            }
-        },
-        {
             "label": "enter surrealdb cli",
             "type": "shell",
             "command": "surreal sql --endpoint $SURREAL_URL --user $SURREAL_USER --pass $SURREAL_PASS --ns $SURREAL_NS --db $SURREAL_DB"
+        },
+        {
+            "label": "format file",
+            "type": "shell",
+            "command": "surqlfmt --write ${file}"
+        },
+        {
+            "label": "runScript",
+            "type": "shell",
+            "command": "./${input:chooseScript} ${input:chooseArgument1} ${input:chooseArgument2} ${input:chooseArgument3}",
+            "options": {
+                "cwd": "${workspaceFolder}/scripts",
+            },
+            "presentation": {
+              "echo": true,
+              "reveal": "always",
+              "focus": false,
+              "panel": "new",
+              "showReuseMessage": false,
+              "clear": false,
+              "close": true
+            },
+            "runOptions": {
+              "instanceLimit": 99,
+              "instancePolicy": "prompt"
+            }
         }
-    ]
+    ],
+  "inputs": [
+    {
+      "id": "chooseNamespace",
+      "type": "pickString",
+      "description": "SurrealDB namespace",
+      "options": [
+        "atp",
+        "atp_test"
+      ],
+      "default": "atp"
+    },
+    {
+      "id": "chooseDatabase",
+      "type": "pickString",
+      "description": "SurrealDB database",
+      "options": [
+        "atp",
+        "atp_test"
+      ],
+      "default": "atp"
+    },
+    {
+      "id": "chooseScript",
+      "type": "command",
+      "command": "shellCommand.execute",
+      "args": {
+        "description": "Select the script",
+        "command": "ls -p *.sh",
+        "cwd": "${workspaceFolder}/scripts",
+        "taskId": "chooseScript",
+        "rememberPrevious": true,
+        "allowCustomValues": true
+      }
+    },
+    {
+      "id": "chooseArgument1",
+      "type": "command",
+      "command": "shellCommand.execute",
+      "args": {
+        "cwd": "${workspaceFolder}/scripts",
+        "command": "./${input:chooseScript} choices",
+        "taskId": "chooseArgument1",
+        "rememberPrevious": true,
+        "allowCustomValues": true,
+        "useSingleResult": true,
+      }
+    },
+    {
+      "id": "chooseArgument2",
+      "type": "command",
+      "command": "shellCommand.execute",
+      "args": {
+        "cwd": "${workspaceFolder}/scripts",
+        "command": "./${input:chooseScript} ${input:chooseArgument1} choices",
+        "taskId": "chooseArgument2",
+        "rememberPrevious": true,
+        "allowCustomValues": true,
+        "useSingleResult": true,
+      }
+    },
+    {
+      "id": "chooseArgument3",
+      "type": "command",
+      "command": "shellCommand.execute",
+      "args": {
+        "cwd": "${workspaceFolder}/scripts",
+        "command": "./${input:chooseScript} ${input:chooseArgument1} ${input:chooseArgument2} choices",
+        "taskId": "chooseArgument3",
+        "rememberPrevious": true,
+        "allowCustomValues": true,
+        "useSingleResult": true,
+      }
+    }
+]
 }

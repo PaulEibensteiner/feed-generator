@@ -1,7 +1,8 @@
 use anyhow::{Context, Result};
 use definitions::{JetstreamCursor, Record};
 use log::info;
-use surrealdb::{engine::any::Any, opt::auth::Root, RecordId, Surreal};
+use surrealdb::types::RecordId;
+use surrealdb::{engine::any::Any, opt::auth::Root, Surreal};
 
 pub mod definitions;
 pub mod handlers;
@@ -23,8 +24,8 @@ pub async fn connect(
     // from upstream, causing "IAM error: Not enough permissions" when the
     // indexer tried to define the schema as an anonymous session.
     db.signin(Root {
-        username,
-        password,
+        username: username.to_string(),
+        password: password.to_string(),
     })
     .await
     .context("Failed to sign in to the database as root")?;
@@ -57,7 +58,7 @@ pub async fn write_cursor(db: &Surreal<Any>, host: &str, cursor: u64) -> Result<
 
 /// Delete a record from the database
 async fn delete_record(db: &Surreal<Any>, table: &str, key: &str) -> anyhow::Result<()> {
-    let _: Option<Record> = db.delete(RecordId::from_table_key(table, key)).await?;
+    let _: Option<Record> = db.delete(RecordId::new(table, key)).await?;
 
     Ok(())
 }

@@ -21,15 +21,18 @@ import pytest
 # before the import. SURREAL_FEEDS is enabled so surreal.* modules are usable.
 import os
 
+from surrealdb import RecordID
+
 os.environ.setdefault("HOSTNAME", "localhost")
 os.environ["SURREAL_FEEDS"] = "true"
 
 from server import config  # noqa: E402  (env must be set above first)
+from server.algos.surreal_feed import SkeletonBuilder
 
 
 def _post_recid(rkey: str, did_hex: str) -> str:
     """Build a canonical post record-id string matching the indexer's encoding."""
-    return f"post:{rkey}_plc_{did_hex}"
+    return f"{rkey}_plc_{did_hex}"
 
 
 # ---------------------------------------------------------------------------
@@ -96,9 +99,9 @@ def test_record_id_to_at_uri_basic() -> None:
     """A post: record id decodes into at://<did>/app.bsky.feed.post/<rkey>."""
     from server import surreal
 
-    rec = _post_recid("3k2usiflqtd22", "xav3zyko74nb5mwr4cng6ngo")
+    rec = RecordID("post", _post_recid("3k2usiflqtd22", "xav3zyko74nb5mwr4cng6ngo"))
     assert (
-        surreal.record_id_to_at_uri(rec)
+        surreal.record_id_to_at_uri(str(rec))
         == "at://did:plc:xav3zyko74nb5mwr4cng6ngo/app.bsky.feed.post/3k2usiflqtd22"
     )
 
@@ -107,9 +110,9 @@ def test_record_id_to_at_uri_rkey_with_digits() -> None:
     """rkeys containing underscores adjacent to the didkey still split correctly."""
     from server import surreal
 
-    rec = _post_recid("3mplqnjr4722t", "czae4dqw6vwvr6ofkhi62qz")
+    rec = RecordID("post", _post_recid("3mplqnjr4722t", "czae4dqw6vwvr6ofkhi62qz"))
     assert (
-        surreal.record_id_to_at_uri(rec)
+        surreal.record_id_to_at_uri(str(rec))
         == "at://did:plc:czae4dqw6vwvr6ofkhi62qz/app.bsky.feed.post/3mplqnjr4722t"
     )
 
@@ -143,45 +146,48 @@ def _fresh_cache() -> Any:
     return surreal_feed
 
 
-def _patched_query(rows: list[dict[str, str]]) -> Any:
+def _patched_query(results: list) -> Any:
     """Return a context manager that patches server.surreal.query -> rows."""
     from server import surreal
 
-    return mock.patch.object(surreal, "query", return_value=rows)
+    return mock.patch.object(surreal, "query", return_value=results)
 
 
-from server.algos.queries import QUERIES
+from server.algos.queries import QUERIES, CatchUp
 
-CATCHUP_QUERY = QUERIES["catch-up"]
 from server.algos import surreal_feed as _sf
 
 
-def _build() -> Any:
+def _build() -> SkeletonBuilder:
     """Build a catch-up skeleton builder against a freshly-reset cache."""
     _fresh_cache()
-    return _sf.build_surreal_feed_skeleton("at://x/catch-up", CATCHUP_QUERY)
+    return _sf.build_surreal_feed_skeleton("at://x/catch-up", CatchUp)
 
 
 def test_skeleton_first_page_slices_to_limit() -> None:
     """First page returns up to `limit` items and an offset cursor."""
-    rows = [{"subject": _post_recid(f"rk{i}", f"d{i}")} for i in range(5)]
+    mocked_results = [
+        RecordID("post", _post_recid(f"rk{i}", f"d{i}")) for i in range(5)
+    ]
     builder = _build()
 
-    with _patched_query(rows):
-        page = builder(None, 2, "did:plc:requester")
+    with _patched_query(mocked_results):
+        results = builder(None, 2, "did:plc:requester")
 
-    assert len(page["feed"]) == 2
-    assert page["cursor"] == "2"
+    assert len(results["feed"]) == 2
+    assert results["cursor"] == "2"
     # _post_recid("rk0","d0") -> post:rk0_plc_d0 -> at://did:plc:d0/.../rk0
-    assert page["feed"][0]["post"] == "at://did:plc:d0/app.bsky.feed.post/rk0"
+    assert results["feed"][0]["post"] == "at://did:plc:d0/app.bsky.feed.post/rk0"
 
 
 def test_skeleton_pagination_walks_to_eof() -> None:
     """Repeated client pagination reaches CURSOR_EOF and then empty pages."""
-    rows = [{"subject": _post_recid(f"rk{i}", f"d{i}")} for i in range(3)]
+    mocked_results = [
+        RecordID("post", _post_recid(f"rk{i}", f"d{i}")) for i in range(3)
+    ]
     builder = _build()
 
-    with _patched_query(rows):
+    with _patched_query(mocked_results):
         p1 = builder(None, 2, "did:plc:r")
         assert len(p1["feed"]) == 2
         assert p1["cursor"] == "2"
@@ -222,16 +228,16 @@ def test_skeleton_malformed_cursor_raises() -> None:
 def test_cache_miss_then_hit_then_expiry() -> None:
     """The query runs on miss, is served from cache on hit, re-runs after TTL."""
     from server import config
-    from server.algos.queries import CATCHUP_QUERY
+    from server.algos.queries import CatchUp
     from server.algos import surreal_feed
 
-    rows = [{"subject": _post_recid("rk0", "d0")}]
+    mocked_results = [RecordID("post", _post_recid("rk0", "d0"))]
 
     with mock.patch.object(
-        surreal_feed.surreal, "query", return_value=rows
+        surreal_feed.surreal, "query", return_value=mocked_results
     ) as m_query, mock.patch.object(config, "SURREAL_FEED_CACHE_TTL", 0):
         surreal_feed._cache = surreal_feed._FeedCache(ttl_seconds=0)
-        builder = surreal_feed.build_surreal_feed_skeleton("at://x/c", CATCHUP_QUERY)
+        builder = surreal_feed.build_surreal_feed_skeleton("at://x/c", CatchUp)
 
         # miss -> query runs
         builder(None, 5, "did:plc:r")
@@ -245,13 +251,17 @@ def test_cache_miss_then_hit_then_expiry() -> None:
 
 def test_cache_serves_second_call_without_query() -> None:
     """A fresh (long TTL) cache serves a second page request without re-querying."""
-    from server.algos.queries import CATCHUP_QUERY
+    from server.algos.queries import CatchUp
     from server.algos import surreal_feed
 
-    rows = [{"subject": _post_recid(f"rk{i}", "d{i}")} for i in range(10)]
-    with mock.patch.object(surreal_feed.surreal, "query", return_value=rows) as m_query:
+    mocked_results = [
+        RecordID("post", _post_recid(f"rk{i}", "d{i}")) for i in range(10)
+    ]
+    with mock.patch.object(
+        surreal_feed.surreal, "query", return_value=mocked_results
+    ) as m_query:
         surreal_feed._cache = surreal_feed._FeedCache(ttl_seconds=3600)
-        builder = surreal_feed.build_surreal_feed_skeleton("at://x/c", CATCHUP_QUERY)
+        builder = surreal_feed.build_surreal_feed_skeleton("at://x/c", CatchUp)
 
         builder(None, 3, "did:plc:r")  # miss -> query
         builder("3", 3, "did:plc:r")  # hit (same feed+did) -> no query
@@ -260,67 +270,16 @@ def test_cache_serves_second_call_without_query() -> None:
 
 def test_cache_keys_by_requester_did() -> None:
     """Cache is keyed by (feed_uri, requester_did): different DIDs miss."""
-    from server.algos.queries import CATCHUP_QUERY
+    from server.algos.queries import CatchUp
     from server.algos import surreal_feed
 
-    rows = [{"subject": _post_recid("rk0", "d0")}]
-    with mock.patch.object(surreal_feed.surreal, "query", return_value=rows) as m_query:
+    mocked_results = [RecordID("post", _post_recid("rk0", "d0"))]
+    with mock.patch.object(
+        surreal_feed.surreal, "query", return_value=mocked_results
+    ) as m_query:
         surreal_feed._cache = surreal_feed._FeedCache(ttl_seconds=3600)
-        builder = surreal_feed.build_surreal_feed_skeleton("at://x/c", CATCHUP_QUERY)
+        builder = surreal_feed.build_surreal_feed_skeleton("at://x/c", CatchUp)
 
         builder(None, 5, "did:plc:userA")
         builder(None, 5, "did:plc:userB")
         assert m_query.call_count == 2
-
-
-# ---------------------------------------------------------------------------
-# feeduserdid binding
-# ---------------------------------------------------------------------------
-
-
-def test_global_feed_does_not_bind_feeduserdid() -> None:
-    """The catch-up (global) query sends no $feeduserdid variable."""
-    from server.algos.queries import CATCHUP_QUERY
-    from server.algos import surreal_feed
-
-    rows = [{"subject": _post_recid("rk0", "d0")}]
-    captured: dict[str, Any] = {}
-
-    def fake_query(sql: str, variables: dict[str, str] | None = None) -> Any:
-        captured["vars"] = variables
-        return rows
-
-    with mock.patch.object(surreal_feed.surreal, "query", side_effect=fake_query):
-        surreal_feed._cache = surreal_feed._FeedCache(60)
-        builder = surreal_feed.build_surreal_feed_skeleton("at://x/c", CATCHUP_QUERY)
-        builder(None, 5, "did:plc:requester")
-
-    assert captured["vars"] == {}
-
-
-def test_user_specific_feed_binds_feeduserdid() -> None:
-    """A feed with uses_feeduserdid=True binds $feeduserdid=did:<key>."""
-    from server.algos.queries import FeedQuery
-    from server.algos import surreal_feed
-
-    fake_query_definition = FeedQuery(
-        sql="SELECT subject FROM post WHERE author = $feeduserdid LIMIT 10;",
-        uses_feeduserdid=True,
-        limit=10,
-        description="user-specific test feed",
-    )
-    rows = [{"subject": _post_recid("rk0", "d0")}]
-    captured: dict[str, Any] = {}
-
-    def fake_query(sql: str, variables: dict[str, str] | None = None) -> Any:
-        captured["vars"] = variables
-        return rows
-
-    with mock.patch.object(surreal_feed.surreal, "query", side_effect=fake_query):
-        surreal_feed._cache = surreal_feed._FeedCache(60)
-        builder = surreal_feed.build_surreal_feed_skeleton(
-            "at://x/u", fake_query_definition
-        )
-        builder(None, 5, "did:plc:abc123")
-
-    assert captured["vars"] == {"feeduserdid": "did:plc_abc123"}

@@ -10,6 +10,8 @@ from atproto import Client, IdResolver, models
 
 logger = logging.getLogger(__name__)
 
+TEST_TIMEOUT = 60
+
 
 def resolve_feed_generator_endpoint(feed_uri: str) -> str:
     """Resolve a feed URI to its generator's https service endpoint.
@@ -71,7 +73,7 @@ def get_hydrated_feed(
         request_params["cursor"] = cursor
 
     logger.info("Requesting hydrated feed from AppView: %s", feed_uri)
-    response = appview_client.app.bsky.feed.get_feed(params=request_params)
+    response = appview_client.app.bsky.feed.get_feed(params=request_params, timeout=60)
 
     # Extract post URIs from the hydrated feed data
     post_uris = [item.post.uri for item in response.feed if item.post]
@@ -102,9 +104,11 @@ def test_get_hydrated_feed(feed_uri):
     Also requires the Flask server to be running so AppView can call back to fetch the feed skeleton.
     """
     post_uris, cursor = get_hydrated_feed(feed_uri)
-    assert len(post_uris) > 0
+    assert len(post_uris) > 0, "hydrated feed returned no posts"
     # Cursor may be None if there are fewer posts than the limit
-    assert cursor is None or isinstance(cursor, str)
+    assert cursor is None or isinstance(
+        cursor, str
+    ), "cursor should be a string or None"
 
 
 @pytest.fixture()

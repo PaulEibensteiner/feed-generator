@@ -1,8 +1,11 @@
 from atproto import DidInMemoryCache, IdResolver, verify_jwt
 from atproto.exceptions import (
-    TokenInvalidSignatureError,
-    TokenInvalidAudienceError,
+    TokenDecodeError,
     TokenExpiredSignatureError,
+    TokenImmatureSignatureError,
+    TokenInvalidAudienceError,
+    TokenInvalidIssuedAtError,
+    TokenInvalidSignatureError,
 )
 from flask import Request
 
@@ -58,3 +61,10 @@ def validate_auth(request: 'Request') -> str:
         raise AuthorizationError('Invalid audience') from e
     except TokenExpiredSignatureError as e:
         raise AuthorizationError('Token expired') from e
+    except (TokenImmatureSignatureError, TokenInvalidIssuedAtError) as e:
+        # verify_jwt() validates iat/exp with zero leeway, so small clock skew
+        # between this server and the token issuer can otherwise crash the
+        # request with an unhandled 500 instead of a clean 401.
+        raise AuthorizationError('Token not yet valid (clock skew)') from e
+    except TokenDecodeError as e:
+        raise AuthorizationError('Malformed token') from e

@@ -26,40 +26,9 @@ This gives you:
 - All system dependencies
 - NPM and the [surreal formatter](https://surrealdb.com/docs/reference/cli/formatter/overview)
 
-**Start/Stop SurrealDB in Background**
+**Run the components**
 
-```
-start-db-bg
-stop-db
-```
-
-**Build and run Indexer**
-
-```
-cargo run -- --db "ws://$SURREAL_BIND" \
-  --username $SURREAL_USER --password $SURREAL_PASS -c /etc/ssl/certs/ca-bundle.crt -v
-```
-
-or (takes forever):
-
-```
-cd indexer
-cargo build --release
-./target/release/indexer --db "ws://SURREAL_BIND" \
-  --username $SURREAL_USER --password $SURREAL_PASS -v
-```
-
-**Run feed Generator**
-
-```
-sudo tailscale funnel reset
-sudo tailscale serve reset
-sudo tailscale funnel --bg $FLASK_RUN_PORT
-cd feed-generator
-uv run flask run
-```
-
-
+see folder `scripts` or vscode tasks.
 
 ### Production Deployment on NixOS
 

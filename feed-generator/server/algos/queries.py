@@ -10,9 +10,14 @@ from dataclasses import dataclass
 import datetime
 from pathlib import Path
 import subprocess
-from typing import List
+from typing import Annotated, Generic, List, TypeVar
+
+from pydantic import BaseModel, Field, PlainSerializer
+import surrealdb
 
 QUERY_PATH = Path(__file__).parent / "queries"
+
+TVariables = TypeVar("TVariables", bound=BaseModel)
 
 
 def validate_and_load_surrealdb_query(query_filename: str):
@@ -30,64 +35,67 @@ def validate_and_load_surrealdb_query(query_filename: str):
     return query_file_path.read_text(encoding="utf-8")
 
 
-@dataclass(frozen=True)
-class FeedQuery:
-    """Definition of one SurrealDB-backed feed.
+ToStringDuration = Annotated[
+    surrealdb.Duration, PlainSerializer(lambda x: x.to_string(), return_type=str)
+]
 
-    Attributes:
-        sql: The raw SurrealQL statement (single statement so the blocking
-            client returns its result unambiguously; uses a subquery rather than
-            ``LET``+multi-statement).
-        description: Human-readable note for ``docs/surreal_schema.md`` readers.
-    """
 
+class FeedQuery(BaseModel, Generic[TVariables]):
     sql: str
     description: str
-    variables: dict
+    variables: TVariables
+
+
+class AdditiveWeightedVariables(BaseModel):
+    max_seed_age: ToStringDuration = surrealdb.Duration.parse("168h")
+    max_candidates: int = 100
+    result_limit: int = 10
+
+    content_based_weight: float = 0.2
+    collaborative_weight: float = 0.2
+    following_weight: float = 0.2
+    inverse_posting_weight: float = 0.1
+    recency_weight: float = 0.2
+    popularity_weight: float = 0.1
+
+    min_content_based_score: float = 0.0
+    min_collaborative_score: float = 0.0
+    min_following_score: float = 0.0
+    min_inverse_posting_score: float = 0.0
+    max_age: ToStringDuration = surrealdb.Duration.parse("24h")
+    min_likes: int = 0
+
+
+class AdditiveWeighted(FeedQuery[AdditiveWeightedVariables]):
+    sql: str = Field(
+        default_factory=lambda: validate_and_load_surrealdb_query(
+            "additive-weighted-retrieval.surql"
+        )
+    )
+    description: str = "TBD"
+    variables: AdditiveWeightedVariables = Field(
+        default_factory=AdditiveWeightedVariables
+    )
+
+
+class CatchUpVariables(BaseModel):
+    max_age: ToStringDuration = surrealdb.Duration.parse("24h")
+    result_limit: int = 10
+
+
+class CatchUp(FeedQuery[CatchUpVariables]):
+    sql: str = Field(
+        default_factory=lambda: validate_and_load_surrealdb_query("catch-up.surql")
+    )
+    description: str = Field(
+        default=(
+            "Global catch-up feed: posts with recent likes, most-recent-like first. "
+            "MVP feed."
+        )
+    )
+    variables: CatchUpVariables = Field(default_factory=CatchUpVariables)
 
 
 # Feed registry keyed by the feed rkey (last path segment of the at:// URI).
 # app.py / __init__.py build the full feed URI from config.SERVICE_DID + rkey.
-QUERIES: dict[str, FeedQuery] = {
-    "catch-up": FeedQuery(
-        sql=validate_and_load_surrealdb_query("catch-up.surql"),
-        description=(
-            "Global catch-up feed: posts with recent likes, most-recent-like first. "
-            "MVP feed; no per-user variables."
-        ),
-        variables={},
-    ),
-    # "discover": FeedQuery(
-    #     sql=validate_and_load_surrealdb_query("discover.surql"),
-    #     description=(
-    #         "Global discover feed: posts with recent likes, most-recent-like first. "
-    #         "MVP feed; no per-user variables."
-    #     ),
-    #     variables={
-    #         "max_like_age": {
-    #             "default": datetime.timedelta(hours=168),
-    #             "type": datetime.timedelta,
-    #         }
-    #     },
-    # ),
-    "additive-weighted": FeedQuery(
-        sql=validate_and_load_surrealdb_query("additive-weighted-retrieval.surql"),
-        description=(
-            "Global additive-weighted feed: posts with recent likes, most-recent-like"
-            " first. MVP feed; no per-user variables."
-        ),
-        variables={
-            "max_seed_age": {
-                "default": datetime.timedelta(hours=168),
-                "type": datetime.timedelta,
-            },
-            "min_recency": {
-                "default": datetime.timedelta(hours=168),
-                "type": datetime.timedelta,
-            },
-            "max_candidates": {"default": 1000, "type": int},
-            "mydid": {"default": None, "type": str},
-            "result_limit": {"default": 10, "type": int},
-        },
-    ),
-}
+QUERIES = {"catch-up": CatchUp, "additive-weighted": AdditiveWeighted}
