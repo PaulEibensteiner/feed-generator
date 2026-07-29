@@ -54,8 +54,6 @@ networking.firewall.allowedTCPPorts = [ 8000 ];
 
 Then apply: `sudo nixos-rebuild switch --flake /etc/nixos#nixos`
 
-⚠️ **Version pinning** — your docker-compose.surreal.yml is pinned to `v2.6.5` because a major-version mismatch (server 3.x vs client 2.x in the indexer's Rust crate) breaks the WebSocket subprotocol handshake. The NixOS module defaults to `pkgs.surrealdb` from whatever your nixpkgs-unstable resolves to. After the switch, check `surreal version`. As long as it stays on the `2.x` line it will interop with the `2.6.5` client. If you hit *"Server sent no subprotocol"*, pin `services.surrealdb.package` to exactly 2.6.5 (overlay or build from source).
-
 ### Part B — Build the indexer with its flake
 
 The indexer directory already has a `flake.nix` providing a fenix toolchain devShell. Use it rather than installing rust system-wide:

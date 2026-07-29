@@ -9,11 +9,7 @@
 
 services:
   surrealdb:
-    # Pinned to v2.6.5 to match the `surrealdb` Rust crate version the indexer
-    # resolves to (2.6.5). A major-version mismatch (e.g. server 3.x vs client
-    # 2.x) breaks the WebSocket subprotocol handshake ("Server sent no
-    # subprotocol"). Re-pin both together when upgrading the client crate.
-    image: surrealdb/surrealdb:v2.6.5
+    image: surrealdb/surrealdb:v3.2
     container_name: feed-surrealdb
     restart: unless-stopped
     # Run as root inside the container. The surrealdb image otherwise runs as a

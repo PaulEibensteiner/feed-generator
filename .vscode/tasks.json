@@ -6,7 +6,7 @@
         {
             "label": "run query",
             "type": "shell",
-            "command": "uv run --project feed-generator feed-generator/debug/run_surql.py ${relativeFile} ${input:chooseNamespace} ${input:chooseDatabase}",
+            "command": "uv run --project feed-generator feed-generator/debug/run_surql.py ${relativeFile} ${input:chooseNamespace} ${input:chooseDatabase} ${input:verbosity}",
             "options": {
                 "cwd": "${workspaceFolder}"
             },
@@ -35,11 +35,11 @@
             "presentation": {
               "echo": true,
               "reveal": "always",
-              "focus": false,
+              "focus": true,
               "panel": "new",
               "showReuseMessage": false,
               "clear": false,
-              "close": true
+              "close": false
             },
             "runOptions": {
               "instanceLimit": 99,
@@ -67,6 +67,16 @@
         "atp_test"
       ],
       "default": "atp"
+    },
+    {
+      "id": "verbosity",
+      "type": "pickString",
+      "description": "verbosity",
+      "options": [
+        "v",
+        "n"
+      ],
+      "default": "n"
     },
     {
       "id": "chooseScript",

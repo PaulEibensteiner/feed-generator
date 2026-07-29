@@ -110,10 +110,17 @@ def db():
     schema = (
         "DEFINE TABLE did SCHEMALESS; "
         "DEFINE TABLE post SCHEMALESS; "
+        # Additive-weighted-retrieval optimisation fields: cached top-level
+        # flag so the candidate pool can do a sargable filter on
+        # `is_top_level = true` instead of `root IS NONE`.
+        "DEFINE FIELD is_top_level ON TABLE post VALUE (root IS NONE) TYPE bool; "
         "DEFINE TABLE posts TYPE RELATION FROM did TO post; "
         "DEFINE TABLE replies TYPE RELATION FROM did TO post; "
         "DEFINE TABLE replyto TYPE RELATION FROM post TO post; "
         "DEFINE TABLE like TYPE RELATION FROM did TO post; "
+        # Cached target-table name so seed/curator scans can filter on
+        # `target_type = 'post'` instead of `meta::tb(out) = 'post'`.
+        "DEFINE FIELD target_type ON TABLE like VALUE meta::tb(out) TYPE string; "
         "DEFINE TABLE repost TYPE RELATION FROM did TO post; "
         "DEFINE TABLE follow TYPE RELATION FROM did TO did;"
     )
@@ -359,7 +366,7 @@ def test_curator_scores_contents(db) -> None:
         row for row in curator_scores if str(row["curator"]) == "did:plc_eve"
     )
     assert eve_score["overlap_count"] == 2
-    assert eve_score["total_likes"] == 4
+    assert eve_score["recent_likes"] == 4
     assert eve_score["curator_score"] == pytest.approx(0.5)
 
 

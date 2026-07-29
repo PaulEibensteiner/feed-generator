@@ -54,10 +54,16 @@ REMOVE TABLE IF EXISTS follow;
 
 DEFINE TABLE did SCHEMALESS;
 DEFINE TABLE post SCHEMALESS;
+-- Cached top-level flag for sargable candidate-pool filter
+-- (`is_top_level = true` instead of `root IS NONE`).
+DEFINE FIELD is_top_level ON TABLE post VALUE (root IS NONE) TYPE bool;
 DEFINE TABLE posts   TYPE RELATION FROM did  TO post;
 DEFINE TABLE replies TYPE RELATION FROM did  TO post;
 DEFINE TABLE replyto TYPE RELATION FROM post TO post;
 DEFINE TABLE like    TYPE RELATION FROM did  TO post;
+-- Cached target-table name so seed/co-liker scans can filter on
+-- `target_type = 'post'` instead of the non-sargable `meta::tb(out) = 'post'`.
+DEFINE FIELD target_type ON TABLE like VALUE meta::tb(out) TYPE string;
 DEFINE TABLE repost  TYPE RELATION FROM did  TO post;
 DEFINE TABLE follow  TYPE RELATION FROM did  TO did;
 

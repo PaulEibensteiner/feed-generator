@@ -1,29 +1,101 @@
 #V2
-SELECT * FROM nonexistent_table_xyz;
-INFO FOR DB;
-DEFINE TABLE blob SCHEMALESS TYPE NORMAL;
-DEFINE TABLE cursor SCHEMALESS TYPE NORMAL;
-SELECT * FROM cursor;
-DEFINE TABLE did SCHEMAFULL;
-DEFINE TABLE cursor SCHEMALESS TYPE NORMAL;
-DEFINE TABLE did SCHEMAFULL;
-DEFINE TABLE nonexistent_x SCHEMALESS TYPE NORMAL;
-DEFINE TABLE nonexistent_y SCHEMALESS TYPE NORMAL;
-INFO FOR TABLE nonexistent_y;
-SELECT * FROM cursor;
-SELECT * FROM li_did LIMIT 5;
-SELECT count() FROM post GROUP ALL;
-DELETE FROM cursor;
-DELETE FROM follow;
-DELETE FROM like;
-DELETE FROM post;
-SELECT count() FROM post GROUP ALL;
-SELECT count() FROM follow GROUP ALL;
-SELECT count() FROM like GROUP ALL;
-INFO FOR DB;
-SELECT count() FROM post GROUP ALL;
-SELECT count() FROM follow GROUP ALL;
-SELECT count() FROM like GROUP ALL;
+LET $max_candidates = 1000;
+LET $result_limit = 10;
+LET $min_likes = <int>$min_likes;
+-- How to run this surrealdb file from command line while filling variables: 
+-- surreal import --namespace $SURREAL_NS --database $SURREAL_DB --username $SURREAL_USER --password $SURREAL_PASS additive-weighted-retrieval.surql
+-- cat additive-weighted-retrieval.surql | tr '\\n' ' ' | surreal sql --namespace $SURREAL_NS --database $SURREAL_DB --username $SURREAL_USER --password $SURREAL_PASS --hide-welcome
+-- BASIS POST COLLECTIONS
+-- Private, self-contained views owned by this query file (namespaced `awr_`
+-- to avoid clobbering the production `like_count_view` etc. defined in
+-- indexer/definitions.rs, which have a different shape (subject_id-keyed)
+-- and are relied on by other feeds). The view itself is a SurrealDB "AS SELECT" live view that stays in
+-- sync automatically as `posts`/`like` change ("updated on the fly").
+DEFINE TABLE IF NOT EXISTS awr_post_count_view TYPE NORMAL AS  SELECT count() AS postCount, in AS subject FROM posts GROUP BY in;
+DEFINE TABLE IF NOT EXISTS awr_like_count_view TYPE NORMAL AS  SELECT count() AS likeCount, out AS subject FROM like GROUP BY out;
+-- Users I follow: forced curators (see COLLABORATIVE FILTERING) and the
+-- source of the per-candidate `following_score` below.
+LET $followed = (SELECT VALUE out FROM $mydid->follow) ?? [];
+-- candidate pool: recent non-reply posts not by me, not already liked by me, capped at
+-- $max_candidates
+-- NOTE: on SurrealDB 2.x the projection form `SELECT ->like FROM node`
+-- silently returns []; graph traversal must live in the FROM clause.
+-- See `server/algos/queries/collaborative-filtering.surql` for the same
+-- convention. 3.x relaxes this.
+LET $max_seed_age = <duration>"365d";
+LET $max_age = <duration>"500d";
+LET $mydid = <record>"did:plc_ahna6rwhqcrf7soxqii3iprk";
+LET $content_based_weight = <float>0.2;
+LET $collaborative_weight = <float>0.2;
+LET $following_weight = <float>0.2;
+LET $inverse_posting_weight = <float>0.1;
+LET $recency_weight = <float>0.2;
+LET $popularity_weight = <float>0.1;
+LET $min_content_based_score = <float>0.0;
+LET $min_collaborative_score = <float>0.0;
+LET $min_following_score = <float>0.0;
+LET $min_inverse_posting_score = <float>0.0;
+LET $min_likes = <int>0;
+LET $max_candidates = 1000;
+LET $result_limit = 10;
+LET $min_likes = <int>$min_likes;
+-- How to run this surrealdb file from command line while filling variables: 
+-- surreal import --namespace $SURREAL_NS --database $SURREAL_DB --username $SURREAL_USER --password $SURREAL_PASS additive-weighted-retrieval.surql
+-- cat additive-weighted-retrieval.surql | tr '\\n' ' ' | surreal sql --namespace $SURREAL_NS --database $SURREAL_DB --username $SURREAL_USER --password $SURREAL_PASS --hide-welcome
+-- BASIS POST COLLECTIONS
+-- Private, self-contained views owned by this query file (namespaced `awr_`
+-- to avoid clobbering the production `like_count_view` etc. defined in
+-- indexer/definitions.rs, which have a different shape (subject_id-keyed)
+-- and are relied on by other feeds). The view itself is a SurrealDB "AS SELECT" live view that stays in
+-- sync automatically as `posts`/`like` change ("updated on the fly").
+DEFINE TABLE IF NOT EXISTS awr_post_count_view TYPE NORMAL AS  SELECT count() AS postCount, in AS subject FROM posts GROUP BY in;
+DEFINE TABLE IF NOT EXISTS awr_like_count_view TYPE NORMAL AS  SELECT count() AS likeCount, out AS subject FROM like GROUP BY out;
+-- Users I follow: forced curators (see COLLABORATIVE FILTERING) and the
+-- source of the per-candidate `following_score` below.
+LET $followed = (SELECT VALUE out FROM $mydid->follow) ?? [];
+-- candidate pool: recent non-reply posts not by me, not already liked by me, capped at
+-- $max_candidates
+-- NOTE: on SurrealDB 2.x the projection form `SELECT ->like FROM node`
+-- silently returns []; graph traversal must live in the FROM clause.
+-- See `server/algos/queries/collaborative-filtering.surql` for the same
+-- convention. 3.x relaxes this.
+REMOVE INDEX IF EXISTS idx_like_out_target ON TABLE like;
+REMOVE INDEX IF EXISTS idx_like_in_created ON TABLE like;
+REMOVE INDEX IF EXISTS idx_post_toplevel_created ON TABLE post;
+REMOVE FIELD target_type ON TABLE like;
+REMOVE FIELD is_top_level ON TABLE post;
+INFO FOR TABLE like;
+INFO FOR TABLE post;
+LET $liked_posts = (  SELECT id FROM did:plc_ahna6rwhqcrf7soxqii3iprk->(like WHERE    createdAt > (time::now() - <duration>"365d")    AND meta::tb(out) = 'post'  )->post).id ?? [];
+-- Collaborative-filtering co-liker scan (SurrealDB 2.x syntax shape).
+SELECT in AS curator, out FROM like
 SELECT count() FROM did GROUP ALL;
-REMOVE TABLE nonexistent_x;
-REMOVE TABLE nonexistent_y;
+SELECT count() FROM post GROUP ALL;
+SELECT count() FROM like GROUP ALL;
+SELECT count() FROM repost GROUP ALL;
+SELECT count() FROM follow GROUP ALL;
+INFO FOR TABLE like;
+INFO FOR TABLE post;
+-- One-time migration adding the additive-weighted-retrieval optimization
+-- fields+indexes (see indexer/src/database/definitions.rs).
+--
+-- This is present alongside the inline definitions so it can be applied to
+-- already-running databases that the indexer cannot recreate from scratch.
+-- Idempotent: uses IF NOT EXISTS clauses; re-runs are no-ops for the DDL.
+-- The backfill UPDATEs populate the VALUE fields on existing rows (DEFINE
+-- FIELD ... VALUE only triggers on writes, not retroactively on existing rows).
+-- 1) like.target_type: cached meta::tb(out), sargable replacement for the
+--    `meta::tb(out) = 'post'` predicate in collaborative filter + seed scans.
+DEFINE FIELD IF NOT EXISTS target_type ON TABLE like
+INFO FOR TABLE like;
+INFO FOR TABLE post;
+SELECT count() FROM like WHERE target_type IS NONE GROUP ALL;
+SELECT count() FROM post WHERE is_top_level IS NONE GROUP ALL;
+-- What does DEFINE FIELD actually look like? And what do raw rows store?
+INFO FOR TABLE like;
+SELECT id, out, target_type FROM like LIMIT 3;
+SELECT * FROM like WHERE target_type = 'post' LIMIT 1;
+INFO FOR DB;
+INFO FOR TABLE like;
+INFO FOR TABLE post;
+SELECT id, out, target_type FROM like LIMIT 2;

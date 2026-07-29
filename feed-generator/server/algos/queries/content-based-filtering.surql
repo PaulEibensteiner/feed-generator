@@ -27,18 +27,24 @@ LET $mydid = <record>$mydid;
 -- silently returns []; graph traversal must live in the FROM clause.
 -- See `server/algos/queries/collaborative-filtering.surql` for the same
 -- convention. 3.x relaxes this.
-LET $candidates = {
-    LET $already_liked = (
-        SELECT out FROM $mydid->(like WHERE meta::tb(out) = 'post')
-    ).out;
+--
+-- WARNING (SurrealDB 3.x): the previous `LET $candidates = { ... RETURN
+-- SELECT ... }` block form produced a *streaming* (consumable) result.
+-- The first `SELECT ... FROM $candidates` drained it, and every
+-- subsequent read silently returned NONE. The block is now flattened to
+-- top-level LETs so $candidates is materialised and re-usable.
+LET $already_liked = (
+    SELECT out FROM $mydid->(like WHERE meta::tb(out) = 'post')
+).out;
 
-    LET $already_reposted = (
-      SELECT out FROM $mydid->(repost WHERE
-        createdAt > (time::now() - $max_seed_age)
-      )
-    ).out ?? [];
+LET $already_reposted = (
+  SELECT out FROM $mydid->(repost WHERE
+    createdAt > (time::now() - $max_seed_age)
+  )
+).out ?? [];
 
-    RETURN SELECT
+LET $candidates = (
+    SELECT
         id,
         author,
         tags,
@@ -50,8 +56,8 @@ LET $candidates = {
         AND author != $mydid
         AND createdAt > (time::now() - $max_age)
         AND $already_liked CONTAINSNOT id
-    LIMIT $max_candidates;
-};
+    LIMIT $max_candidates
+);
 
 -- 1. Collect the user's recent seed posts: liked posts (filtered to post
 --    out-nodes), own top-level posts, and reposts, all within $max_seed_age.

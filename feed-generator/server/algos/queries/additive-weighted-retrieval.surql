@@ -49,6 +49,15 @@ LET $min_following_score = <float>$min_following_score;
 LET $min_inverse_posting_score = <float>$min_inverse_posting_score;
 LET $min_likes = <int>$min_likes;
 
+-- Internal tuning constants (not caller-bound parameters). Collected here
+-- so every knob in the algorithm is visible/adjustable from one place.
+LET $curator_min_overlap   = 2;    -- min post-overlap with me to qualify as a curator
+LET $curator_topk          = 64;   -- final curator-list size cap
+LET $curator_overfetch     = 128;  -- over-fetch size (by overlap) before paying for the recent_likes lookup below
+LET $curator_max_recent    = 1000; -- drop mega-likers (poor discriminative signal, expensive to keep scoring)
+LET $curator_recent_window = $max_seed_age; -- same horizon as seed mining, used for curator overlap + recency
+LET $collab_seed_limit     = 128;  -- bounds the co-liker fan-out below regardless of how many posts were liked
+
 -- How to run this surrealdb file from command line while filling variables: 
 -- surreal import --namespace $SURREAL_NS --database $SURREAL_DB --username $SURREAL_USER --password $SURREAL_PASS additive-weighted-retrieval.surql
 -- cat additive-weighted-retrieval.surql | tr '\n' ' ' | surreal sql --namespace $SURREAL_NS --database $SURREAL_DB --username $SURREAL_USER --password $SURREAL_PASS --hide-welcome
@@ -65,48 +74,91 @@ DEFINE TABLE IF NOT EXISTS awr_post_count_view TYPE NORMAL AS
 DEFINE TABLE IF NOT EXISTS awr_like_count_view TYPE NORMAL AS
   SELECT count() AS likeCount, out AS subject FROM like GROUP BY out;
 
+-- NOTE: no index needed on `subject` here. All per-row lookups below use
+-- `type::record('view', [key]).field` -- a direct record-id KV point get,
+-- not a `WHERE subject = ...` field scan -- so there is nothing for a
+-- `subject` index to accelerate. (An index WAS added here at one point to
+-- try to fix a `WHERE subject = $parent.X` correlated-lookup stall, but
+-- that correlated form never used it anyway -- see the type::record note
+-- below -- so the index was dead weight and has been removed.)
+
 -- Users I follow: forced curators (see COLLABORATIVE FILTERING) and the
 -- source of the per-candidate `following_score` below.
 LET $followed = (SELECT VALUE out FROM $mydid->follow) ?? [];
 
+
 -- candidate pool: recent non-reply posts not by me, not already liked by me, capped at
 -- $max_candidates
--- NOTE: on SurrealDB 2.x the projection form `SELECT ->like FROM node`
--- silently returns []; graph traversal must live in the FROM clause.
--- See `server/algos/queries/collaborative-filtering.surql` for the same
--- convention. 3.x relaxes this.
-LET $candidates = {
-    LET $already_liked = (
-        SELECT out FROM $mydid->(like WHERE
-          createdAt > (time::now() - $max_age)
-          AND meta::tb(out) = 'post'
-        )
-    ).out;
+--
+-- WARNING (SurrealDB 3.x): the previous `LET $candidates = { ... RETURN
+-- SELECT ... }` block form produced a *streaming* (consumable) result.
+-- The first `SELECT ... FROM $candidates` drained it, and every
+-- subsequent read silently returned NONE, breaking all downstream stages
+-- ($curator_other_likes, $scored_candidates, the final SELECT). The block
+-- is now flattened: $already_liked / $already_reposted are hoisted to
+-- top-level LETs and $candidates is assigned the SELECT result *directly*
+-- (parenthesised subquery), which materialises the array and is safe to
+-- read any number of times.
+--
+-- $popular_post_ids is hoisted here (rather than inlined as
+-- `id IN (SELECT VALUE subject FROM ...)` in the candidate WHERE below)
+-- for the same planner reason documented there: a literal / LET-bound
+-- array operand keeps the predicate sargable (pre_decode_filter: yes).
+--
+-- NB (eager LET evaluation): SurrealDB evaluates top-level LETs even when
+-- the value is never referenced downstream. Unconditionally materialising
+-- $popular_post_ids would scan the full 177k-row awr_like_count_view on
+-- EVERY query even in the common $min_likes = 0 case (the array is then
+-- never tested, since the candidate WHERE is `$min_likes = 0 OR id IN ...`,
+-- and the OR short-circuits). Appending `AND $min_likes > 0` to the WHERE
+-- collapses the SELECT to a no-op (<100µs) on the default path: when
+-- $min_likes = 0 the WHERE is statically false, so no view rows are
+-- emitted and no scan runs -- but the variable still resolves to an
+-- array (empty), so the downstream `id IN $popular_post_ids` predicate
+-- keeps its sargable `[...]` shape rather than degrading back to
+-- `INSIDE (ProjectValue)`. When $min_likes > 0 the extra conjunct is
+-- always true and the real `likeCount >= $min_likes` filter applies.
+LET $popular_post_ids = SELECT VALUE subject FROM awr_like_count_view
+  WHERE likeCount >= $min_likes AND $min_likes > 0;
 
-    LET $already_reposted = (
-      SELECT out FROM $mydid->(repost WHERE
-        createdAt > (time::now() - $max_age)
-      )
-    ).out ?? [];
+LET $already_liked = (
+    SELECT out FROM $mydid->(like WHERE
+      createdAt > (time::now() - $max_age)
+      AND target_type = 'post'
+    )
+).out;
 
-    -- post_count/like_count are precomputed here (once per candidate) via the
-    -- private views above, then reused twice downstream: for the $min_likes
-    -- push-down filter just below AND for inverse_posting_score/
-    -- popularity_score in the final SELECT, avoiding a second table scan.
-    -- NOTE: correlated lookups against an outer SELECT's row require
-    -- `$parent.field`, not the bare field name -- otherwise SurrealDB looks
-    -- for that field on the *view* table itself and silently returns NONE.
-    RETURN SELECT
+LET $already_reposted = (
+  SELECT out FROM $mydid->(repost WHERE
+    createdAt > (time::now() - $max_age)
+  )
+).out ?? [];
+
+-- post_count/like_count are precomputed here (once per candidate) via the
+-- private views above, then reused twice downstream: for the $min_likes
+-- push-down filter just below AND for inverse_posting_score/
+-- popularity_score in the final SELECT, avoiding a second table scan.
+--
+-- PERF: lookups against the aggregate views MUST be record-id point gets
+-- via `type::record('view', [key]).field`, NOT `WHERE subject = $parent.X`.
+-- The correlated-WHERE form is invisible to the planner (the bind value
+-- only exists per outer row, so the index cannot be used) and degrades to
+-- a full TableScan of the view ONCE PER OUTER ROW. The point get is a
+-- direct KV fetch that does not even appear in EXPLAIN. The view's
+-- auto-derived primary key packs the GROUP BY key in an array
+-- (`awr_like_count_view:[<subject>]`), hence the array form `[id]`/`[author]`.
+LET $candidates = (
+    SELECT
         id,
         author,
         tags,
         langs,
         links,
         createdAt,
-        ((SELECT VALUE postCount FROM awr_post_count_view WHERE subject = $parent.author)[0] ?? 1) AS post_count,
-        ((SELECT VALUE likeCount FROM awr_like_count_view WHERE subject = $parent.id)[0] ?? 0) AS like_count
+        (type::record('awr_post_count_view', [$parent.author]).postCount ?? 1) AS post_count,
+        (type::record('awr_like_count_view', [$parent.id]).likeCount ?? 0) AS like_count
     FROM post
-    WHERE root IS NONE
+    WHERE is_top_level = true
         AND author != $mydid
         AND createdAt > (time::now() - $max_age)
         AND $already_liked CONTAINSNOT id
@@ -115,11 +167,24 @@ LET $candidates = {
         -- selection via the pre-aggregated view instead of computing
         -- popularity_score for every post and filtering afterwards.
         -- `$min_likes = 0` short-circuits the lookup entirely (the default,
-        -- no-filtering case), since a post with zero likes has no row at all
-        -- in awr_like_count_view and would otherwise be wrongly excluded.
-        AND ($min_likes = 0 OR id IN (SELECT VALUE subject FROM awr_like_count_view WHERE likeCount >= $min_likes))
-    LIMIT $max_candidates;
-};
+        -- no-filtering case): $popular_post_ids resolves to [] (see the
+        -- `AND $min_likes > 0` guard in its LET above), and the
+        -- `$min_likes = 0 OR ...` predicate is true by the first disjunct,
+        -- so the membership arm is never evaluated. A post with zero likes
+        -- has no row at all in awr_like_count_view and would otherwise be
+        -- wrongly excluded.
+        --
+        -- NB (3.x planner quirk): the IN-list operand MUST be a literal /
+        -- LET-bound array, NOT an inline `SELECT VALUE ...` subquery. An
+        -- inline subquery makes the predicate `id INSIDE (ProjectValue)`,
+        -- which the planner marks non-sargable -- forcing a full decode
+        -- of every `post` row before the membership test can run.
+        -- Hoisting to a top-level LET materialises the array once, so the
+        -- predicate becomes `id INSIDE [<rid>, ...]` and is applied
+        -- pre-decode (one indexed scan, not a per-row correlated subquery).
+        AND ($min_likes = 0 OR id IN $popular_post_ids)
+    LIMIT $max_candidates
+);
 
 -- 1. Collect the user's recent seed posts: liked posts (filtered to post
 --    out-nodes), own top-level posts, and reposts, all within $max_seed_age.
@@ -132,7 +197,7 @@ LET $candidates = {
 LET $liked_posts = (
   SELECT id FROM $mydid->(like WHERE
     createdAt > (time::now() - $max_seed_age)
-    AND meta::tb(out) = 'post'
+    AND target_type = 'post'
   )->post
 ).id ?? [];
 
@@ -171,6 +236,23 @@ LET $seed_authors = array::distinct(
   (SELECT author FROM $seed_posts WHERE author).author
 );
 
+-- STEP A (optimization-plan.md): bounded, niche-first collaborative-
+-- filtering seed. Ordering by ascending like-count surfaces posts liked by
+-- few people first -- the ones most likely to identify a genuine niche
+-- overlap -- and $collab_seed_limit (see constants at top of file) bounds
+-- the co-liker fan-out below regardless of how many posts the user has
+-- liked (an active user may have liked thousands within $max_seed_age).
+LET $collab_seed = (
+  SELECT id, lc FROM (
+    SELECT id,
+      (type::record('awr_like_count_view', [$parent.id]).likeCount ?? 0) AS lc
+    FROM post
+    WHERE id IN $liked_posts
+  )
+  ORDER BY lc ASC
+  LIMIT $collab_seed_limit
+).id;
+
 
 -- COLLABORATIVE FILTERING
 --
@@ -208,36 +290,79 @@ LET $seed_authors = array::distinct(
 --     signal at all) -- NOT clamp the denominator up to 1, since the max
 --     itself is a valid score that can be < 1 (e.g. 0.5). Clamping would
 --     silently deflate every collaborative_score.
-LET $curator_min_overlap = 2;
 
--- STEP 1: every OTHER did who liked >= $curator_min_overlap of my liked posts.
-LET $matching_likes = SELECT in AS curator, out FROM like
-  WHERE out IN $liked_posts AND in != $mydid;
+-- STEP B (optimization-plan.md): bounded co-liker scan against the niche
+-- $collab_seed (<= $collab_seed_limit posts, see STEP A above) instead of
+-- the full, unbounded $liked_posts, restricted to $curator_recent_window so
+-- overlap only comes from recent likes (matches the windowed divisor
+-- computed below in $curator_recent_likes). `out IN $collab_seed AND
+-- target_type = 'post'` matches the composite index
+-- idx_like_out_target(out, target_type) (target_type is redundant for
+-- correctness -- every id in $collab_seed is already a post -- but keeps
+-- the predicate shaped like the index).
+LET $recent_matching_likes = SELECT in AS curator, out FROM like
+  WHERE out IN $collab_seed AND target_type = 'post' AND in != $mydid 
+    AND createdAt > (time::now() - $curator_recent_window);
 
-LET $curators_all = SELECT curator, array::len(array::distinct(posts)) AS overlap_count
+LET $co_likers_all = SELECT curator, array::len(array::distinct(posts)) AS overlap_count
   FROM (
-    SELECT curator, array::group(out) AS posts FROM $matching_likes GROUP BY curator
+    SELECT curator, array::group(out) AS posts FROM $recent_matching_likes GROUP BY curator
   );
 
-LET $curators = SELECT * FROM $curators_all WHERE overlap_count >= $curator_min_overlap;
+-- Over-fetch by overlap (bounded at $curator_overfetch).
+LET $curator_overfetch_pool = SELECT * FROM $co_likers_all
+  WHERE overlap_count >= $curator_min_overlap
+  ORDER BY overlap_count DESC
+  LIMIT $curator_overfetch;
 
--- STEP 2: curator_score = overlap_count / total post-likes by that curator.
+-- Batched recent_likes: ONE grouped index scan across all overfetched
+-- curators (UnionIndexScan via IN, same pattern as $recent_matching_likes
+-- above) instead of $curator_overfetch separate correlated subqueries --
+-- each of which was its own round-trip against the `like` table. Curators
+-- with zero qualifying recent likes simply have no row here (handled via
+-- `?? 0` in the join below).
+--
+-- The IN-list must be a LET-bound array, not an inline `SELECT VALUE ...`
+-- subquery: SurrealDB's 3.x planner treats an inline subquery operand as
+-- opaque (`INSIDE (ProjectValue)`), which disables pre-decode filtering
+-- and forces a full table scan. A materialised array keeps the predicate
+-- sargable.
+LET $curator_overfetch_ids = SELECT VALUE curator FROM $curator_overfetch_pool;
+
+LET $curator_recent_likes = SELECT in AS curator, count() AS recent_likes FROM like
+  WHERE in IN $curator_overfetch_ids
+    AND createdAt > (time::now() - $curator_recent_window)
+    AND target_type = 'post'
+  GROUP BY curator;
+
+-- Join back onto the overfetch pool. This correlated lookup is now against
+-- a small in-memory array (<=$curator_overfetch rows), not a table scan.
+LET $curator_pool = SELECT
+  curator,
+  overlap_count,
+  ((SELECT VALUE recent_likes FROM $curator_recent_likes WHERE curator = $parent.curator)[0] ?? 0) AS recent_likes
+FROM $curator_overfetch_pool;
+
+-- Final cut: drop mega-likers (poor signal) and curators with zero
+-- qualifying recent likes. `recent_likes > 0` is required because
+-- curator_score below divides by recent_likes -- without this guard, a
+-- curator whose only overlap came from likes outside
+-- $curator_recent_window could reach here with recent_likes = 0 and
+-- produce an infinite/NaN curator_score. Cap at $curator_topk by overlap;
+-- may return fewer than $curator_topk curators -- acceptable.
+LET $curators = SELECT curator, overlap_count, recent_likes FROM $curator_pool
+  WHERE recent_likes <= $curator_max_recent AND recent_likes > 0
+  ORDER BY overlap_count DESC
+  LIMIT $curator_topk;
+
+-- curator_score = overlap_count / recent_likes (live, bounded-window count
+-- computed above -- no separate total_likes lookup needed).
 LET $curator_scores_base = SELECT
   curator,
   overlap_count,
-  total_likes,
-  <float>overlap_count / <float>total_likes AS curator_score
-FROM (
-  SELECT
-    curator,
-    overlap_count,
-    (SELECT count() FROM like
-       WHERE in = $parent.curator
-         AND createdAt > (time::now() - $max_seed_age)
-         AND meta::tb(out) = 'post'
-     GROUP ALL)[0].count AS total_likes
-  FROM $curators
-);
+  recent_likes,
+  <float>overlap_count / <float>recent_likes AS curator_score
+FROM $curators;
 
 -- Everyone I follow is ALSO a curator, forced to curator_score = 1.0 (the
 -- maximum), regardless of like overlap. If a followed user already
@@ -247,6 +372,17 @@ FROM (
 -- `array::concat`). `curator NOT IN $followed` is the plain scalar-in-array
 -- membership operator -- NOT the same as the `CONTAINSNOT` pattern used
 -- elsewhere in this file, which needs array-on-the-left instead.
+--
+-- SUSPECTED BUG: $followed_curator_scores is built directly from
+-- $mydid->follow with no dedup. If the follow graph ever contains more
+-- than one edge to the same target did (a data-integrity anomaly not
+-- expected under normal indexer operation, but not schema-enforced
+-- either), this array would carry duplicate rows for that curator.
+-- Currently this would NOT double-count their collaborative_score
+-- contribution (downstream lookups in $scored_likes take `[0]` of the
+-- matching rows in $curator_scores, they don't sum over duplicates) --
+-- but it is unguarded. If duplicate follow edges are ever possible, dedup
+-- with `array::distinct` before the flatten below.
 LET $followed_curator_scores = (
   SELECT out AS curator, 1.0 AS curator_score FROM $mydid->follow
 ) ?? [];
@@ -258,9 +394,19 @@ LET $curator_scores = array::flatten([$curator_scores_base_deduped, $followed_cu
 
 -- STEP 3: other posts my curators liked since $max_age, excluding posts
 -- I already liked myself.
+--
+-- Both IN-lists ($curator_ids, $candidate_ids) MUST be LET-bound arrays,
+-- not inline `SELECT VALUE ...` subqueries: an inline subquery operand
+-- shapes the predicate as `in INSIDE (ProjectValue) AND out INSIDE
+-- (ProjectValue) ...`, which the 3.x planner marks non-sargable, forcing
+-- a full decode of EVERY `like` row before the membership tests can
+-- short-circuit. Materialising the arrays keeps the predicate sargable.
+LET $curator_ids = SELECT VALUE curator FROM $curator_scores;
+LET $candidate_ids = SELECT VALUE id FROM $candidates;
+
 LET $curator_other_likes = SELECT in AS curator, out AS post FROM like
-  WHERE in IN (SELECT VALUE curator FROM $curator_scores)
-    AND out IN (SELECT VALUE id FROM $candidates)
+  WHERE in IN $curator_ids
+    AND out IN $candidate_ids
     AND createdAt > (time::now() - $max_age);
 
 -- STEP 4: attach each row's curator_score, sum per post, then normalise.

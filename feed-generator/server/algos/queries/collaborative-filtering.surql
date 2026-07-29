@@ -11,7 +11,7 @@ LET $liked_posts2 = (
   FROM (
     SELECT
       id,
-      type::thing('like_count_view', [id]).likeCount AS likeCount
+      type::record('like_count_view', [id]).likeCount AS likeCount
     FROM $liked_posts
   )
   WHERE likeCount > 1
