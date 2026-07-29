@@ -22,5 +22,6 @@
     "surrealql.connection.password": "surrealroot",
     "surrealql.connection.endpoint": "ws://127.0.0.1:8000",
     "chat.utilityModel": "z/glm-5-turbo",
-    "chat.utilitySmallModel": "z/glm-4.5-air"
+    "chat.utilitySmallModel": "z/glm-4.5-air",
+    "search.useIgnoreFiles": false
 }

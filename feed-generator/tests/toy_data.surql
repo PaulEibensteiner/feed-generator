@@ -67,6 +67,32 @@ DEFINE FIELD target_type ON TABLE like VALUE meta::tb(out) TYPE string;
 DEFINE TABLE repost  TYPE RELATION FROM did  TO post;
 DEFINE TABLE follow  TYPE RELATION FROM did  TO did;
 
+-- additive-weighted-retrieval.surql no longer self-defines these -- they
+-- now live in indexer/src/database/definitions.rs (applied automatically
+-- on every indexer startup), so this fixture recreates them here too, same
+-- as it already does for is_top_level/target_type above.
+DEFINE TABLE awr_post_count_view TYPE NORMAL AS
+  SELECT count() AS postCount, in AS subject FROM posts GROUP BY in;
+DEFINE TABLE awr_like_count_view TYPE NORMAL AS
+  SELECT count() AS likeCount, out AS subject FROM like GROUP BY out;
+DEFINE FUNCTION fn::awr_content_based_filter(
+    $candidate_tags: any,
+    $candidate_langs: any,
+    $candidate_links: any,
+    $candidate_author: any,
+    $seed_tags: any,
+    $seed_langs: any,
+    $seed_links: any,
+    $seed_authors: any
+) -> float {
+    (
+        <float>array::len(array::intersect($candidate_tags  ?? [], $seed_tags))  / math::max([array::len($seed_tags ?? []),  1])
+        + <float>array::len(array::intersect($candidate_langs ?? [], $seed_langs)) / math::max([array::len($seed_langs ?? []), 1])
+        + <float>array::len(array::intersect($candidate_links ?? [], $seed_links)) / math::max([array::len($seed_links ?? []), 1])
+        + <float>array::len(array::filter($seed_authors ?? [], |$a| $a = $candidate_author)) / math::max([array::len($seed_authors ?? []), 1])
+    ) / 4
+};
+
 -- 2) Five actors --------------------------------------------------------
 CREATE did:plc_alice SET handle = "alice.test", createdAt = d"2026-01-01T00:00:00Z";
 CREATE did:plc_bob   SET handle = "bob.test",   createdAt = d"2026-01-01T00:00:00Z";

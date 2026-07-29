@@ -1,46 +1,53 @@
 use anyhow::Context;
 use log::debug;
 use serde::{Deserialize, Serialize};
-use surrealdb::{engine::any::Any, Datetime, RecordId, Surreal};
+use surrealdb::types::{Datetime, RecordId, SurrealValue};
+use surrealdb::{engine::any::Any, Surreal};
 
 /// Database struct for a bluesky profile
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, SurrealValue)]
 #[allow(dead_code)]
 pub struct BskyProfile {
     #[serde(rename = "displayName")]
+    #[surreal(rename = "displayName")]
     pub display_name: Option<String>,
     pub description: Option<String>,
     pub avatar: Option<RecordId>,
     pub banner: Option<RecordId>,
     #[serde(rename = "createdAt")]
+    #[surreal(rename = "createdAt")]
     pub created_at: Option<Datetime>,
     #[serde(rename = "seenAt")]
+    #[surreal(rename = "seenAt")]
     pub seen_at: Datetime,
     #[serde(rename = "joinedViaStarterPack")]
+    #[surreal(rename = "joinedViaStarterPack")]
     pub joined_via_starter_pack: Option<RecordId>,
     pub labels: Option<Vec<String>>,
     #[serde(rename = "pinnedPost")]
+    #[surreal(rename = "pinnedPost")]
     pub pinned_post: Option<RecordId>,
     #[serde(rename = "extraData")]
+    #[surreal(rename = "extraData")]
     pub extra_data: Option<String>,
 }
 
 /// Database struct for a record
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, SurrealValue)]
 #[allow(dead_code)]
 pub struct Record {
     id: RecordId,
 }
 
 /// Database struct for a jetstream cursor
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, SurrealValue)]
 #[allow(dead_code)]
 pub struct JetstreamCursor {
     pub time_us: u64,
 }
 
 /// Database struct for a jetstream account event
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, SurrealValue)]
 pub struct JetstreamAccountEvent {
     pub time_us: u64,
     pub active: bool,
@@ -49,7 +56,7 @@ pub struct JetstreamAccountEvent {
 }
 
 /// Database struct for a jetstream identity event
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, SurrealValue)]
 pub struct JetstreamIdentityEvent {
     pub time_us: u64,
     pub handle: String,
@@ -58,12 +65,14 @@ pub struct JetstreamIdentityEvent {
 }
 
 /// Database struct for a bluesky post
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, SurrealValue)]
 pub struct BskyPost {
     pub author: RecordId,
     #[serde(rename = "bridgyOriginalUrl")]
+    #[surreal(rename = "bridgyOriginalUrl")]
     pub bridgy_original_url: Option<String>,
     #[serde(rename = "createdAt")]
+    #[surreal(rename = "createdAt")]
     pub created_at: Datetime,
     pub images: Option<Vec<BskyPostImage>>,
     pub labels: Option<Vec<String>>,
@@ -78,72 +87,81 @@ pub struct BskyPost {
     pub via: Option<String>,
     pub video: Option<BskyPostVideo>,
     #[serde(rename = "extraData")]
+    #[surreal(rename = "extraData")]
     pub extra_data: Option<String>,
 }
 
 /// Database struct for a bluesky post image
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, SurrealValue)]
 pub struct BskyPostImage {
     pub alt: String,
     pub blob: RecordId,
     #[serde(rename = "aspectRatio")]
+    #[surreal(rename = "aspectRatio")]
     pub aspect_ratio: Option<BskyPostMediaAspectRatio>,
 }
 
 /// Database struct for a bluesky post video
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, SurrealValue)]
 pub struct BskyPostVideo {
     pub alt: Option<String>,
     #[serde(rename = "aspectRatio")]
+    #[surreal(rename = "aspectRatio")]
     pub aspect_ratio: Option<BskyPostMediaAspectRatio>,
     pub blob: BskyPostVideoBlob,
     pub captions: Option<Vec<BskyPostVideoCaption>>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, SurrealValue)]
 pub struct BskyPostVideoCaption {}
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, SurrealValue)]
 pub struct BskyPostVideoBlob {
     pub cid: String,
     #[serde(rename = "mediaType")]
+    #[surreal(rename = "mediaType")]
     pub media_type: String,
     pub size: u64,
 }
 
 /// Database struct for a bluesky post video aspect ratio
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, SurrealValue)]
 pub struct BskyPostMediaAspectRatio {
     pub width: u64,
     pub height: u64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, SurrealValue)]
 pub struct BskyFeed {
     pub uri: String,
     pub author: RecordId,
     pub rkey: String,
     pub did: String,
     #[serde(rename = "displayName")]
+    #[surreal(rename = "displayName")]
     pub display_name: String,
     pub description: Option<String>,
     pub avatar: Option<RecordId>,
     #[serde(rename = "createdAt")]
+    #[surreal(rename = "createdAt")]
     pub created_at: Datetime,
     #[serde(rename = "extraData")]
+    #[surreal(rename = "extraData")]
     pub extra_data: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, SurrealValue)]
 pub struct BskyList {
     pub name: String,
     pub purpose: String,
     #[serde(rename = "createdAt")]
+    #[surreal(rename = "createdAt")]
     pub created_at: Datetime,
     pub description: Option<String>,
     pub avatar: Option<RecordId>,
     pub labels: Option<Vec<String>>,
     #[serde(rename = "extraData")]
+    #[surreal(rename = "extraData")]
     pub extra_data: Option<String>,
 }
 
@@ -179,6 +197,36 @@ DEFINE FIELD createdAt ON TABLE did TYPE option<datetime>;
 DEFINE FIELD seenAt ON TABLE did TYPE datetime;
 DEFINE FIELD extraData ON TABLE did TYPE option<string>;
 
+DEFINE TABLE blob SCHEMALESS TYPE NORMAL;
+DEFINE TABLE starterpack SCHEMALESS TYPE NORMAL;
+DEFINE TABLE labeler SCHEMALESS TYPE NORMAL;
+
+DEFINE TABLE cursor SCHEMALESS TYPE NORMAL;
+DEFINE FIELD time_us ON TABLE cursor TYPE int;
+
+DEFINE TABLE jetstream_identity SCHEMALESS TYPE NORMAL;
+DEFINE FIELD time_us ON TABLE jetstream_identity TYPE int;
+DEFINE FIELD handle ON TABLE jetstream_identity TYPE string;
+DEFINE FIELD seq ON TABLE jetstream_identity TYPE int;
+DEFINE FIELD time ON TABLE jetstream_identity TYPE string;
+
+DEFINE TABLE jetstream_account SCHEMALESS TYPE NORMAL;
+DEFINE FIELD time_us ON TABLE jetstream_account TYPE int;
+DEFINE FIELD active ON TABLE jetstream_account TYPE bool;
+DEFINE FIELD seq ON TABLE jetstream_account TYPE int;
+DEFINE FIELD time ON TABLE jetstream_account TYPE string;
+
+DEFINE TABLE li_did SCHEMALESS TYPE NORMAL;
+DEFINE FIELD time_us ON TABLE li_did TYPE int;
+DEFINE FIELD time_dt ON TABLE li_did TYPE datetime;
+DEFINE FIELD error ON TABLE li_did TYPE option<string>;
+
+DEFINE TABLE lex_app_bsky_feed_threadgate SCHEMALESS TYPE NORMAL;
+DEFINE TABLE lex_app_bsky_graph_starterpack SCHEMALESS TYPE NORMAL;
+DEFINE TABLE lex_app_bsky_feed_postgate SCHEMALESS TYPE NORMAL;
+DEFINE TABLE lex_chat_bsky_actor_declaration SCHEMALESS TYPE NORMAL;
+DEFINE TABLE lex_app_bsky_labeler_service SCHEMALESS TYPE NORMAL;
+
 DEFINE TABLE post SCHEMAFULL;
 DEFINE FIELD author ON TABLE post TYPE record<did>;
 DEFINE FIELD bridgyOriginalUrl ON TABLE post TYPE option<string>;
@@ -212,14 +260,6 @@ DEFINE FIELD video.blob.size ON TABLE post TYPE option<int>;
 DEFINE FIELD video.captions ON TABLE post TYPE option<array<object>>;
 DEFINE FIELD extraData ON TABLE post TYPE option<string>;
 
-// additive-weighted-retrieval.surql optimization: cache whether a post is
-// top-level (sargable replacement for `root IS NONE`), plus a composite
-// index for the candidate-pool scan. See
-// feed-generator/debug/migrate_awr_indexes.surql for backfilling
-// already-existing rows on a live database.
-DEFINE FIELD is_top_level ON TABLE post VALUE (root IS NONE) TYPE bool;
-DEFINE INDEX idx_post_toplevel_created ON TABLE post FIELDS is_top_level, createdAt;
-
 DEFINE TABLE feed SCHEMAFULL;
 DEFINE FIELD uri ON TABLE feed TYPE string;
 DEFINE FIELD author ON TABLE feed TYPE record<did>;
@@ -252,15 +292,6 @@ DEFINE FIELD createdAt ON TABLE like TYPE datetime;
 // very unelegant, data might get out of sync if this value is edited?
 DEFINE FIELD subject_id ON TABLE like COMPUTED type::string(meta::id(out));
 
-// additive-weighted-retrieval.surql optimization: cache the target table
-// name at write time (sargable replacement for `meta::tb(out) = 'post'`),
-// plus composite indexes for the co-liker scan and per-curator recent-likes
-// lookup. See feed-generator/debug/migrate_awr_indexes.surql for backfilling
-// already-existing rows on a live database.
-DEFINE FIELD target_type ON TABLE like VALUE meta::tb(out) TYPE string;
-DEFINE INDEX idx_like_out_target ON TABLE like FIELDS out, target_type;
-DEFINE INDEX idx_like_in_created ON TABLE like FIELDS in, createdAt;
-
 DEFINE TABLE listitem SCHEMAFULL TYPE RELATION FROM list TO did;
 DEFINE FIELD createdAt ON TABLE listitem TYPE datetime;
 
@@ -274,14 +305,29 @@ DEFINE TABLE replyto SCHEMAFULL TYPE RELATION FROM post TO post;
 DEFINE TABLE repost SCHEMAFULL TYPE RELATION FROM did TO post;
 DEFINE FIELD createdAt ON TABLE repost TYPE datetime;
 
+// =====================================================================
+// PERFORMANCE-ONLY SCHEMA ADDITIONS
+//
+// Everything below (materialized views, computed fields, indexes,
+// functions) exists purely to accelerate specific feed queries -- none
+// of it is required for core data integrity. Each entry is annotated
+// with the query file(s) under feed-generator/server/algos/queries/
+// that depend on it, so unused ones can be identified and pruned later.
+// =====================================================================
+
+// --- Generic count views (auto-derived key = out/in of the source edge) ---
+
+// Used by: catch-up.surql, collaborative-filtering.surql
 DEFINE TABLE like_count_view TYPE NORMAL AS
 SELECT
   count() AS likeCount,
-  out AS subject,
-  subject_id
+  out AS subject
 FROM like
-GROUP BY subject_id;
+GROUP BY subject;
 
+// Not currently referenced by any query in
+// feed-generator/server/algos/queries/ -- kept for parity with
+// like_count_view / potential future feeds.
 DEFINE TABLE repost_count_view TYPE NORMAL AS
 SELECT
   count() AS repostCount,
@@ -290,6 +336,8 @@ SELECT
   GROUP BY subject
 ;
 
+// Not currently referenced by any query in
+// feed-generator/server/algos/queries/.
 DEFINE TABLE reply_count_view TYPE NORMAL AS
 SELECT
   count() AS replyCount,
@@ -298,6 +346,8 @@ SELECT
   GROUP BY subject
 ;
 
+// Not currently referenced by any query in
+// feed-generator/server/algos/queries/.
 DEFINE TABLE quote_count_view TYPE NORMAL AS
 SELECT
   count() AS quoteCount,
@@ -306,6 +356,8 @@ SELECT
   GROUP BY subject
 ;
 
+// Not currently referenced by any query in
+// feed-generator/server/algos/queries/.
 DEFINE TABLE following_count_view TYPE NORMAL AS
 SELECT
   count() AS followingCount,
@@ -314,6 +366,8 @@ SELECT
   GROUP BY subject
 ;
 
+// Not currently referenced by any query in
+// feed-generator/server/algos/queries/.
 DEFINE TABLE follower_count_view TYPE NORMAL AS
 SELECT
   count() AS followerCount,
@@ -321,6 +375,62 @@ SELECT
   FROM follow
   GROUP BY subject
 ;
+
+// --- additive-weighted-retrieval.surql-only schema ---
+// (moved here from the query file itself + debug/migrate_awr_indexes.surql
+// so it is applied automatically on every indexer startup instead of
+// requiring a manual one-off migration against already-running databases)
+
+// Private views kept separate from like_count_view/... above: they are
+// keyed on the raw out/in record (point-get via
+// type::record('view', [key]).field), not the subject_id string, and are
+// only ever read that way -- see additive-weighted-retrieval.surql for
+// the full point-get-vs-correlated-WHERE performance rationale.
+// Used by: additive-weighted-retrieval.surql
+DEFINE TABLE IF NOT EXISTS awr_post_count_view TYPE NORMAL AS
+  SELECT count() AS postCount, in AS subject FROM posts GROUP BY in;
+DEFINE TABLE IF NOT EXISTS awr_like_count_view TYPE NORMAL AS
+  SELECT count() AS likeCount, out AS subject FROM like GROUP BY out;
+
+// Sargable replacement for `meta::tb(out) = 'post'` filters on `like`
+// (idx_like_out_target) and for `in = X AND createdAt > Y` curator-likes
+// scans (idx_like_in_created).
+// Used by: additive-weighted-retrieval.surql
+DEFINE FIELD IF NOT EXISTS target_type ON TABLE like VALUE meta::tb(out) TYPE string;
+DEFINE INDEX IF NOT EXISTS idx_like_out_target ON TABLE like FIELDS out, target_type;
+DEFINE INDEX IF NOT EXISTS idx_like_in_created ON TABLE like FIELDS in, createdAt;
+
+// Sargable replacement for the `root IS NONE` top-level-post predicate in
+// the candidate-pool scan.
+// Used by: additive-weighted-retrieval.surql
+DEFINE FIELD IF NOT EXISTS is_top_level ON TABLE post VALUE (root IS NONE) TYPE bool;
+DEFINE INDEX IF NOT EXISTS idx_post_toplevel_created ON TABLE post FIELDS is_top_level, createdAt;
+
+// Normalised (0..1) content-similarity score. Renamed from
+// `fn::content_based_filter` (the name content-based-filtering.surql uses
+// for its own, differently-scaled raw-int-count version) to avoid a name
+// collision: `DEFINE FUNCTION IF NOT EXISTS` never overwrites an existing
+// definition, so whichever query happened to run first would otherwise
+// silently and permanently shadow the other's scoring function under the
+// shared name.
+// Used by: additive-weighted-retrieval.surql
+DEFINE FUNCTION IF NOT EXISTS fn::awr_content_based_filter(
+    $candidate_tags: any,
+    $candidate_langs: any,
+    $candidate_links: any,
+    $candidate_author: any,
+    $seed_tags: any,
+    $seed_langs: any,
+    $seed_links: any,
+    $seed_authors: any
+) -> float {
+    (
+        <float>array::len(array::intersect($candidate_tags  ?? [], $seed_tags))  / math::max([array::len($seed_tags ?? []),  1])
+        + <float>array::len(array::intersect($candidate_langs ?? [], $seed_langs)) / math::max([array::len($seed_langs ?? []), 1])
+        + <float>array::len(array::intersect($candidate_links ?? [], $seed_links)) / math::max([array::len($seed_links ?? []), 1])
+        + <float>array::len(array::filter($seed_authors ?? [], |$a| $a = $candidate_author)) / math::max([array::len($seed_authors ?? []), 1])
+    ) / 4
+};
         ", // record<one | two>
     )
     .await?;
