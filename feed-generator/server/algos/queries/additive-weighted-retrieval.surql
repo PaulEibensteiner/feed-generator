@@ -1,52 +1,28 @@
-
--- NOTE: All definitions using IF NOT EXISTS have to be rerun with OVERWRITE if
--- their definition changes! At some point they will be moved to schema creation.
--- Bound by server/surreal_feed.py: $mydid = "did:<didkey>" record id.
--- Configurable variables (excluding $mydid, see chat for defaults):
--- $max_seed_age    -- how far back to mine seed tags/langs/links/authors
--- $max_age       -- only consider candidates more recent than (now - this)
-
--- LET $max_seed_age = "365d";
--- LET $max_age = "500d";
--- LET $max_candidates = 1000;
-
--- LET $mydid = "did:plc_3dtmpcr2i7pcm57m7lfxbipj";
--- LET $result_limit = 10;
-
--- LET $content_based_weight = 0.5
--- LET $collaborative_weight = 0.5
--- LET $following_weight = 0.3
--- LET $inverse_posting_weight = 0.1
--- LET $recency_weight = 0.1
--- LET $popularity_weight = 0.2
-
--- Minimum-score thresholds: a candidate scoring below ANY of these on the
--- corresponding term is dropped entirely (not just down-weighted). Recency
--- has no separate threshold param -- $max_age (above) already bounds it,
--- since candidates are pre-filtered to createdAt > now - $max_age, which
--- guarantees recency_score > 0. Popularity's floor is expressed as a raw
--- like count ($min_likes), not a normalised score, so it can be pushed down
--- into the candidate-selection WHERE clause (via the pre-aggregated
--- awr_like_count_view) instead of computed-then-filtered, for performance.
--- LET $min_content_based_score = 0.0
--- LET $min_collaborative_score = 0.0
--- LET $min_following_score = 0.0
--- LET $min_inverse_posting_score = 0.0
--- LET $min_likes = 0
-
-LET $max_seed_age = <duration>$max_seed_age;
-LET $max_age = <duration>$max_age;
+-- variables set by request
 LET $mydid = <record>$mydid;
+
+-- constants set for performance reasons
+
+-- how far back to mine seed tags/langs/links/authors
+LET $max_seed_age = "14d";
+LET $max_seed_age = <duration>$max_seed_age;
+
+LET $max_candidates = 10000;
+LET $result_limit = 10;
+
+-- Configurable variables
+   
 LET $content_based_weight = <float>$content_based_weight;
-LET $collaborative_weight = <float>$collaborative_weight;
-LET $following_weight = <float>$following_weight;
-LET $inverse_posting_weight = <float>$inverse_posting_weight;
-LET $recency_weight = <float>$recency_weight;
-LET $popularity_weight = <float>$popularity_weight;
 LET $min_content_based_score = <float>$min_content_based_score;
+LET $collaborative_weight = <float>$collaborative_weight;
 LET $min_collaborative_score = <float>$min_collaborative_score;
+LET $following_weight = <float>$following_weight;
 LET $min_following_score = <float>$min_following_score;
+LET $inverse_posting_weight = <float>$inverse_posting_weight;
 LET $min_inverse_posting_score = <float>$min_inverse_posting_score;
+LET $recency_weight = <float>$recency_weight;
+LET $max_age = <duration>$max_age;
+LET $popularity_weight = <float>$popularity_weight;
 LET $min_likes = <int>$min_likes;
 
 -- How to run this surrealdb file from command line while filling variables: 
@@ -448,6 +424,32 @@ FROM $post_collab_scores;
 -- not a deflated nonzero score).
 LET $likes_max = math::max((SELECT VALUE like_count FROM $candidates)) ?? 0;
 LET $likes_denominator = math::max([<float>$likes_max, 1.0]);
+
+// Normalised (0..1) content-similarity score. Renamed from
+// `fn::content_based_filter` (the name content-based-filtering.surql uses
+// for its own, differently-scaled raw-int-count version) to avoid a name
+// collision: `DEFINE FUNCTION IF NOT EXISTS` never overwrites an existing
+// definition, so whichever query happened to run first would otherwise
+// silently and permanently shadow the other's scoring function under the
+// shared name.
+// Used by: additive-weighted-retrieval.surql
+DEFINE FUNCTION IF NOT EXISTS fn::awr_content_based_filter(
+    $candidate_tags: any,
+    $candidate_langs: any,
+    $candidate_links: any,
+    $candidate_author: any,
+    $seed_tags: any,
+    $seed_langs: any,
+    $seed_links: any,
+    $seed_authors: any
+) -> float {
+    (
+        <float>array::len(array::intersect($candidate_tags  ?? [], $seed_tags))  / math::max([array::len($seed_tags ?? []),  1])
+        + <float>array::len(array::intersect($candidate_langs ?? [], $seed_langs)) / math::max([array::len($seed_langs ?? []), 1])
+        + <float>array::len(array::intersect($candidate_links ?? [], $seed_links)) / math::max([array::len($seed_links ?? []), 1])
+        + <float>array::len(array::filter($seed_authors ?? [], |$a| $a = $candidate_author)) / math::max([array::len($seed_authors ?? []), 1])
+    ) / 4
+};
 
 -- Per-candidate score breakdown, bound to a named variable (rather than an
 -- anonymous nested subquery) so each individual score term stays inspectable

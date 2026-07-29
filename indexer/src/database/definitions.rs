@@ -405,32 +405,6 @@ DEFINE INDEX IF NOT EXISTS idx_like_in_created ON TABLE like FIELDS in, createdA
 // Used by: additive-weighted-retrieval.surql
 DEFINE FIELD IF NOT EXISTS is_top_level ON TABLE post VALUE (root IS NONE) TYPE bool;
 DEFINE INDEX IF NOT EXISTS idx_post_toplevel_created ON TABLE post FIELDS is_top_level, createdAt;
-
-// Normalised (0..1) content-similarity score. Renamed from
-// `fn::content_based_filter` (the name content-based-filtering.surql uses
-// for its own, differently-scaled raw-int-count version) to avoid a name
-// collision: `DEFINE FUNCTION IF NOT EXISTS` never overwrites an existing
-// definition, so whichever query happened to run first would otherwise
-// silently and permanently shadow the other's scoring function under the
-// shared name.
-// Used by: additive-weighted-retrieval.surql
-DEFINE FUNCTION IF NOT EXISTS fn::awr_content_based_filter(
-    $candidate_tags: any,
-    $candidate_langs: any,
-    $candidate_links: any,
-    $candidate_author: any,
-    $seed_tags: any,
-    $seed_langs: any,
-    $seed_links: any,
-    $seed_authors: any
-) -> float {
-    (
-        <float>array::len(array::intersect($candidate_tags  ?? [], $seed_tags))  / math::max([array::len($seed_tags ?? []),  1])
-        + <float>array::len(array::intersect($candidate_langs ?? [], $seed_langs)) / math::max([array::len($seed_langs ?? []), 1])
-        + <float>array::len(array::intersect($candidate_links ?? [], $seed_links)) / math::max([array::len($seed_links ?? []), 1])
-        + <float>array::len(array::filter($seed_authors ?? [], |$a| $a = $candidate_author)) / math::max([array::len($seed_authors ?? []), 1])
-    ) / 4
-};
         ", // record<one | two>
     )
     .await?;

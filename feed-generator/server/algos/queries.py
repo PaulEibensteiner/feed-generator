@@ -47,10 +47,6 @@ class FeedQuery(BaseModel, Generic[TVariables]):
 
 
 class AdditiveWeightedVariables(BaseModel):
-    max_seed_age: ToStringDuration = surrealdb.Duration.parse("168h")
-    max_candidates: int = 100
-    result_limit: int = 10
-
     content_based_weight: float = 0.2
     collaborative_weight: float = 0.2
     following_weight: float = 0.2
