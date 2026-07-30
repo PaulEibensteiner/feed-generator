@@ -20,8 +20,8 @@ services:
       - "${SURREAL_BIND:-127.0.0.1:8000}:8000"
     command: >
       start
-      --user ${SURREAL_USER:-root}
-      --pass ${SURREAL_PASS:-surrealroot}
+      --user ${SURREAL_USER}
+      --pass ${SURREAL_PASS}
       --bind 0.0.0.0:8000
       rocksdb:/data/surreal.db
     # Bind-mount a host dir under the project (owned by the host user) instead of a

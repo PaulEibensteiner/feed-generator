@@ -20,7 +20,8 @@ from typing import Callable, Optional
 from surrealdb import RecordID
 
 from server import config, surreal
-from server.algos.queries import FeedQuery
+from server.algos import settings
+from server.algos.queries import AdditiveWeightedVariables, FeedQuery
 from server.logger import logger
 
 CURSOR_EOF = "eof"
@@ -107,7 +108,7 @@ def build_surreal_feed_skeleton(
 
         post_ids = _cache.get(feed_uri, requester_did)
         if post_ids is None:
-            post_ids = _fetch_post_ids(feed_query, requester_did)
+            post_ids = _fetch_post_ids(feed_uri, feed_query, requester_did)
             _cache.set(feed_uri, requester_did, post_ids)
 
         offset = _decode_cursor(cursor)
@@ -159,13 +160,21 @@ def _decode_cursor(cursor: Optional[str]) -> int:
     return offset
 
 
-def _fetch_post_ids(feed_query: type[FeedQuery], requester_did: str) -> list[str]:
+def _fetch_post_ids(
+    feed_uri: str, feed_query: type[FeedQuery], requester_did: str
+) -> list[str]:
     """Run the feed's SurrealQL and flatten the result to a list of post ids.
 
     Binds ``$feeduserdid`` to the requester's DID in indexer record-id key form
     (``did:<key>``) when ``feed_query.uses_feeduserdid`` is True.
 
+    For feeds using :class:`AdditiveWeightedVariables`, the requester's stored
+    per-feed settings (``awr_settings`` table, see ``server.algos.settings``)
+    are used in place of the bare model defaults, falling back to those
+    defaults when the requester has no stored row yet.
+
     Args:
+        feed_uri: Full ``at://`` URI of the feed (used to key stored settings).
         feed_query: The feed definition (sql + var needs).
         requester_did: The requester DID (only used if user-specific).
 
@@ -173,11 +182,17 @@ def _fetch_post_ids(feed_query: type[FeedQuery], requester_did: str) -> list[str
         Ordered list of ``post:<rkey>_<didkey>`` record id strings.
     """
     query = feed_query.model_construct()
-    variables: dict[str, str] = query.variables.model_dump(mode="json")
+
+    if isinstance(query.variables, AdditiveWeightedVariables):
+        variables_model = settings.get_additive_weighted_variables(
+            feed_uri, requester_did
+        )
+    else:
+        variables_model = query.variables
+
+    variables: dict[str, str] = variables_model.model_dump(mode="json")
 
     variables.update({"feeduserdid": surreal.did_to_full_key(requester_did)})
-
-    variables.update({"max_age": "365d"})
 
     result_list = surreal.query(query.sql, variables)
     if not result_list:

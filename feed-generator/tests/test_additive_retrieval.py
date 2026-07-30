@@ -95,11 +95,13 @@ def db():
     Loads the toy fixture once, yields a live connection, then cleans up.
     Skips the whole module if the test SurrealDB endpoint is not reachable.
     """
+    from server import config
+
     if not _surreal_reachable(TEST_URL):
         pytest.skip(f"SurrealDB test endpoint {TEST_URL} is not reachable")
 
     db = surrealdb.Surreal(TEST_URL)
-    db.signin({"username": "root", "password": "surrealroot"})
+    db.signin({"username": config.SURREAL_USER, "password": config.SURREAL_PASS})
     # Select the namespace first; REMOVE DATABASE is namespace-scoped.
     db.use(TEST_NS, TEST_DB)
     db.query(f"REMOVE DATABASE IF EXISTS {TEST_DB};")

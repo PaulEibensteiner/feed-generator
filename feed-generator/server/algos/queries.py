@@ -12,7 +12,7 @@ from pathlib import Path
 import subprocess
 from typing import Annotated, Generic, List, TypeVar
 
-from pydantic import BaseModel, Field, PlainSerializer
+from pydantic import BaseModel, BeforeValidator, Field, PlainSerializer
 import surrealdb
 
 QUERY_PATH = Path(__file__).parent / "queries"
@@ -35,8 +35,15 @@ def validate_and_load_surrealdb_query(query_filename: str):
     return query_file_path.read_text(encoding="utf-8")
 
 
+def _parse_duration(value: object) -> object:
+    """Let a plain duration string (e.g. "48h") validate as a Duration."""
+    return surrealdb.Duration.parse(value) if isinstance(value, str) else value
+
+
 ToStringDuration = Annotated[
-    surrealdb.Duration, PlainSerializer(lambda x: x.to_string(), return_type=str)
+    surrealdb.Duration,
+    BeforeValidator(_parse_duration),
+    PlainSerializer(lambda x: x.to_string(), return_type=str),
 ]
 
 

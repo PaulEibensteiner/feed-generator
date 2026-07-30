@@ -405,6 +405,45 @@ DEFINE INDEX IF NOT EXISTS idx_like_in_created ON TABLE like FIELDS in, createdA
 // Used by: additive-weighted-retrieval.surql
 DEFINE FIELD IF NOT EXISTS is_top_level ON TABLE post VALUE (root IS NONE) TYPE bool;
 DEFINE INDEX IF NOT EXISTS idx_post_toplevel_created ON TABLE post FIELDS is_top_level, createdAt;
+
+// --- Per-user, per-feed configurable variables ---
+//
+// Lets a requester override the weights/thresholds the `additive-weighted`
+// feed algo (additive-weighted-retrieval.surql) uses when scoring candidates
+// for them. Addressed by feed-generator/server/algos/settings.py via the
+// composite record id `awr_settings:[feed_uri, user]` (same point-get
+// convention as awr_post_count_view/awr_like_count_view above), so lookup
+// and upsert are both O(1) key gets rather than index scans -- no separate
+// index is needed since the id itself is already unique per (feed_uri, user).
+DEFINE TABLE IF NOT EXISTS awr_settings SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS user ON TABLE awr_settings TYPE record<did>;
+DEFINE FIELD IF NOT EXISTS feed_uri ON TABLE awr_settings TYPE string;
+DEFINE FIELD IF NOT EXISTS content_based_weight ON TABLE awr_settings TYPE float DEFAULT 0.2;
+DEFINE FIELD IF NOT EXISTS collaborative_weight ON TABLE awr_settings TYPE float DEFAULT 0.2;
+DEFINE FIELD IF NOT EXISTS following_weight ON TABLE awr_settings TYPE float DEFAULT 0.2;
+DEFINE FIELD IF NOT EXISTS inverse_posting_weight ON TABLE awr_settings TYPE float DEFAULT 0.1;
+DEFINE FIELD IF NOT EXISTS recency_weight ON TABLE awr_settings TYPE float DEFAULT 0.2;
+DEFINE FIELD IF NOT EXISTS popularity_weight ON TABLE awr_settings TYPE float DEFAULT 0.1;
+DEFINE FIELD IF NOT EXISTS min_content_based_score ON TABLE awr_settings TYPE float DEFAULT 0.0;
+DEFINE FIELD IF NOT EXISTS min_collaborative_score ON TABLE awr_settings TYPE float DEFAULT 0.0;
+DEFINE FIELD IF NOT EXISTS min_following_score ON TABLE awr_settings TYPE float DEFAULT 0.0;
+DEFINE FIELD IF NOT EXISTS min_inverse_posting_score ON TABLE awr_settings TYPE float DEFAULT 0.0;
+DEFINE FIELD IF NOT EXISTS max_age ON TABLE awr_settings TYPE duration DEFAULT 24h;
+DEFINE FIELD IF NOT EXISTS min_likes ON TABLE awr_settings TYPE int DEFAULT 0;
+// Always recomputed on every UPSERT regardless of what a SET clause supplies.
+DEFINE FIELD IF NOT EXISTS updatedAt ON TABLE awr_settings TYPE datetime VALUE time::now();
+
+// --- Feed-access allowlist ---
+//
+// feed-generator/server/auth.py::validate_auth denies (403) any requester
+// whose DID has no row here, even with an otherwise-valid JWT. Keyed by the
+// same plc_.../web_... key form as `did` (see server/surreal.py::did_to_key)
+// for an O(1) point-get. No rows are seeded here -- granting access is a
+// manual operator task, e.g.:
+//   UPSERT type::record('authorized_user', 'plc_<hex>') SET did = did:plc_<hex>;
+DEFINE TABLE IF NOT EXISTS authorized_user SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS did ON TABLE authorized_user TYPE record<did>;
+DEFINE FIELD IF NOT EXISTS addedAt ON TABLE authorized_user TYPE datetime DEFAULT time::now();
         ", // record<one | two>
     )
     .await?;

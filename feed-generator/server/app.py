@@ -7,10 +7,17 @@ from server import data_stream
 from server.logger import logger
 
 from flask import Flask, jsonify, request
+from pydantic import ValidationError
 
-from server.algos import algos, surreal_algos
+from server.algos import (
+    algos,
+    queries as feed_queries,
+    settings as feed_settings,
+    surreal_algos,
+)
+from server.algos.queries import AdditiveWeightedVariables
 from server.data_filter import operations_callback
-from server.auth import AuthorizationError, validate_auth
+from server.auth import AuthorizationError, NotAllowlistedError, validate_auth
 
 app = Flask(__name__)
 
@@ -83,10 +90,60 @@ else:
     )
 
 
+@app.route("/api/feed-settings/<rkey>", methods=["GET", "POST"])
+def feed_settings_endpoint(rkey):
+    """Read or update the authenticated requester's per-feed AWR settings.
+
+    GET returns the requester's currently stored (or default)
+    :class:`AdditiveWeightedVariables`. POST merges a partial JSON body of
+    field overrides over the current settings, validates, persists, and
+    returns the resulting settings. Only feeds whose ``variables`` model is
+    :class:`AdditiveWeightedVariables` (currently ``additive-weighted``)
+    support this; other feed rkeys are rejected with 400.
+    """
+    try:
+        requester_did = validate_auth(request)
+    except NotAllowlistedError:
+        return "Forbidden", 403
+    except AuthorizationError:
+        return "Unauthorized", 401
+
+    feed_query_cls = feed_queries.QUERIES.get(rkey)
+    if feed_query_cls is None:
+        return jsonify({"error": "Unknown feed"}), 404
+
+    variables_type = feed_query_cls.model_fields["variables"].annotation
+    if variables_type is not AdditiveWeightedVariables:
+        return jsonify({"error": "This feed has no configurable settings"}), 400
+
+    if not config.SURREAL_FEED_AUTHOR_DID:
+        return jsonify({"error": "Surreal feeds are not configured"}), 500
+    feed_uri = f"at://{config.SURREAL_FEED_AUTHOR_DID}/app.bsky.feed.generator/{rkey}"
+
+    if request.method == "GET":
+        current = feed_settings.get_additive_weighted_variables(feed_uri, requester_did)
+        return jsonify(current.model_dump(mode="json"))
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "Request body must be a JSON object"}), 400
+
+    try:
+        updated = feed_settings.set_additive_weighted_variables(
+            feed_uri, requester_did, body
+        )
+    except ValidationError as exc:
+        return jsonify({"error": "Invalid settings", "details": exc.errors()}), 400
+
+    return jsonify(updated.model_dump(mode="json"))
+
+
 @app.route("/xrpc/app.bsky.feed.getFeedSkeleton", methods=["GET"])
 def get_feed_skeleton():
     try:
         requester_did = validate_auth(request)
+    except NotAllowlistedError:
+        return "Forbidden", 403
     except AuthorizationError:
         return "Unauthorized", 401
 
