@@ -182,20 +182,25 @@
             pkgs.openssl
           ];
 
+          # shell hooks are printed by direnv only on first evaluation
+          # so you'll never see it in vscode apparently
           shellHook = ''
             # Create a local directory for global npm installations
+            # NOTE: the package is @surrealdb/surql-fmt, but it ships the
+            # binary as `surqlfmt` (no dash). Don't rename here or the
+            # `command -v` check will always fail and re-install needlessly.
             export NPM_CONFIG_PREFIX="$PWD/.npm-global"
             export PATH="$PWD/.npm-global/bin:$PATH"
 
-            # Automatically install surql-fmt if missing
-            if ! command -v surql-fmt &> /dev/null; then
-              echo "Installing @surrealdb/surql-fmt..."
+            # Automatically install surqlfmt if missing
+            if ! command -v surqlfmt &> /dev/null; then
+              echo "Installing @surrealdb/surql-fmt (provides binary `surqlfmt`)..."
               npm install -g @surrealdb/surql-fmt
             fi
 
             echo "SurrealDB formatting environment loaded!"
             echo "npm version: $(npm --version)"
-            echo "surql-fmt version: $(surql-fmt --version)"
+            echo "surqlfmt version: $(surqlfmt --version)"
           '';
         };
       }
