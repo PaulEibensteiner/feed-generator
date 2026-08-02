@@ -101,7 +101,7 @@ def db():
         pytest.skip(f"SurrealDB test endpoint {TEST_URL} is not reachable")
 
     db = surrealdb.Surreal(TEST_URL)
-    db.signin({"username": config.SURREAL_USER, "password": config.SURREAL_PASS})
+    db.signin({"user": config.SURREAL_USER, "pass": config.SURREAL_PASS})
     # Select the namespace first; REMOVE DATABASE is namespace-scoped.
     db.use(TEST_NS, TEST_DB)
     db.query(f"REMOVE DATABASE IF EXISTS {TEST_DB};")

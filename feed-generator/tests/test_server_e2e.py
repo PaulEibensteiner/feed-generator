@@ -84,7 +84,7 @@ def surreal_test_db(monkeypatch):
     surreal._db = None  # drop any cached connection so it targets the test db
 
     setup_db = surrealdb.Surreal(TEST_URL)
-    setup_db.signin({"username": config.SURREAL_USER, "password": config.SURREAL_PASS})
+    setup_db.signin({"user": config.SURREAL_USER, "pass": config.SURREAL_PASS})
     setup_db.use(TEST_NS, TEST_DB)
     setup_db.query(f"REMOVE DATABASE IF EXISTS {TEST_DB};")
     setup_db.query(f"DEFINE DATABASE {TEST_DB};")

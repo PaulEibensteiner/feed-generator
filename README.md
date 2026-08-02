@@ -12,10 +12,8 @@ The system consists of three services:
 
 **Enter the development shell at the project root:**
 
-this is automatically done when using the nix environment
-
 ```bash
-cd /home/paul/feed-generator
+cd /path/to/feed-generator
 nix develop
 ```
 
@@ -30,6 +28,30 @@ This gives you:
 
 see folder `scripts` or vscode tasks.
 
+### Using direnv
+
+The repository includes a `.envrc` that combines the Nix development shell
+with the project `.env` file:
+
+```bash
+use flake
+dotenv .env
+```
+
+Install `direnv`, then allow the repository once:
+
+```bash
+direnv allow
+```
+
+After that, entering the repository loads the flake development environment
+and exports values such as `HOSTNAME`, `HANDLE`, `RECORD_NAME`, and the
+publishing credentials from `.env`. Run `direnv reload` after changing `.env`.
+
+Keep `.env` private. It is intended for interactive development and running
+`publish_feed.py`; it is not the source of configuration for the production
+systemd services.
+
 ### Production Deployment on NixOS
 
 The project provides NixOS modules that:
@@ -43,7 +65,7 @@ Add to your `/etc/nixos/flake.nix`:
 ```nix
 inputs = {
   nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-  feed-generator.url = "path:/home/paul/feed-generator";
+  feed-generator.url = "path:/path/to/feed-generator";
 };
 
 outputs = { self, nixpkgs, feed-generator, ... }: {
@@ -54,9 +76,20 @@ outputs = { self, nixpkgs, feed-generator, ... }: {
       feed-generator.nixosModules.indexer-feed
       feed-generator.nixosModules.feed-generator
       ({ config, ... }: {
-        services.feed-generator.enable = true;
-        services.surrealdb-feed.pass = "your_strong_password";
-        services.feed-generator.workers = 4;
+        services.feed-generator = {
+          enable = true;
+          hostname = "feed.example.com";
+          surrealFeedAuthorDid = "did:plc:...";
+          surrealdbUserFile = config.sops.secrets.surrealdb_user.path;
+          surrealdbPasswordFile = config.sops.secrets.surrealdb_password.path;
+          workers = 4;
+        };
+
+        services.surrealdb-feed = {
+          enable = true;
+          userFile = config.sops.secrets.surrealdb_user.path;
+          passFile = config.sops.secrets.surrealdb_password.path;
+        };
       })
     ];
   };

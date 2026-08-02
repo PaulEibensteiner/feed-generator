@@ -74,8 +74,8 @@ in
     };
 
     surrealdbUser = mkOption {
-      type = types.str;
-      default = "root";
+      type = types.nullOr types.str;
+      default = null;
       description = ''
         Inline SurrealDB username. Ignored when surrealdbUserFile is set.
       '';
@@ -91,8 +91,8 @@ in
     };
 
     surrealdbPassword = mkOption {
-      type = types.str;
-      default = "";
+      type = types.nullOr types.str;
+      default = null;
       description = ''
         Inline SurrealDB password. Ignored when surrealdbPasswordFile is set.
       '';
@@ -112,7 +112,6 @@ in
     # builds SERVICE_DID = did:web:<HOSTNAME> when SERVICE_DID is unset.
     hostname = mkOption {
       type = types.str;
-      default = "feed.sailfish-hake.ts.net";
       description = ''
         Public hostname of the feed generator. Used for did:web identity
         (config.SERVICE_DID defaults to did:web:<hostname>). Must be set;
@@ -126,6 +125,14 @@ in
       description = ''
         Optional explicit service DID. When null, defaults to
         did:web:<hostname>.
+      '';
+    };
+
+    surrealFeedAuthorDid = mkOption {
+      type = types.str;
+      description = ''
+        DID that publishes the SurrealDB-backed feed records. This is
+        exported as SURREAL_FEED_AUTHOR_DID and is independent of hostname.
       '';
     };
 
@@ -171,6 +178,17 @@ in
   };
 
   config = mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = cfg.surrealdbUser != null || cfg.surrealdbUserFile != null;
+        message = "services.feed-generator requires surrealdbUser or surrealdbUserFile.";
+      }
+      {
+        assertion = cfg.surrealdbPassword != null || cfg.surrealdbPasswordFile != null;
+        message = "services.feed-generator requires surrealdbPassword or surrealdbPasswordFile.";
+      }
+    ];
+
     systemd.services.feed-generator = {
       description = "Bluesky feed generator server";
       after = [
@@ -191,10 +209,7 @@ in
         # HOSTNAME is REQUIRED -- config.py raises RuntimeError without it.
         HOSTNAME = cfg.hostname;
         SERVICE_DID = mkIf (cfg.serviceDid != null) cfg.serviceDid;
-        SURREAL_FEED_AUTHOR_DID = if cfg.serviceDid != null then
-          cfg.serviceDid
-        else
-          "did:web:${cfg.hostname}";
+        SURREAL_FEED_AUTHOR_DID = cfg.surrealFeedAuthorDid;
         # SURREAL_FEEDS toggles the SurrealQL-backed feed algos.
         SURREAL_FEEDS = if cfg.enableSurrealFeeds then "true" else "false";
         SURREAL_URL = "ws://${cfg.surrealdbHost}:${toString cfg.surrealdbPort}/rpc";
@@ -210,7 +225,7 @@ in
         # the latter to avoid leaving plaintext in /proc/<pid>/environ of the
         # gunicorn master -- but module consumers who prefer the inline
         # option still work without a wrapper script.
-        SURREAL_USER = cfg.surrealdbUser;
+        SURREAL_USER = mkIf (cfg.surrealdbUserFile == null) cfg.surrealdbUser;
         # SURREAL_PASS is set dynamically below via the envfile/preStart path
         # when surrealdbPasswordFile is set; otherwise inline.
         SURREAL_PASS = mkIf (cfg.surrealdbPasswordFile == null) cfg.surrealdbPassword;

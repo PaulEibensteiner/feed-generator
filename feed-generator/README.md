@@ -26,13 +26,25 @@ After successfully running the script, you should be able to see your feed from 
 
 ### Via Tailscale
 
-run
+For a local development server, expose its listening port with:
 
 ```
-tailscale funnel 3000
+tailscale funnel --bg 8080
 ```
 
-and make sure the port (3000) and the returned url correspond with the .env file.
+Use the actual port on which the development server is listening. The public
+hostname must match `HOSTNAME` in `.env`; otherwise the published `did:web`
+identity and the public endpoint do not match.
+
+For a NixOS deployment, keep the service bound locally and configure Funnel
+separately for the port selected in `services.feed-generator.port`:
+
+```bash
+sudo tailscale funnel --bg <feed-generator-port>
+```
+
+The public hostname and feed author DID are configured in
+`services.feed-generator` in the NixOS configuration, not through direnv.
 
 ## Running the Server
 
@@ -53,6 +65,10 @@ uv sync
 ```
 
 `uv sync` installs the pinned dependencies from `uv.lock`.
+
+When working from the repository root, `direnv` can enter the Nix shell and
+load `.env` automatically. Run `direnv allow` once, then use `direnv reload`
+after editing `.env`.
 
 **Note**: To get the value for `SQLITE_FEED_URI` you need to publish the feed first.
 

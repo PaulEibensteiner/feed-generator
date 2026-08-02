@@ -78,7 +78,7 @@ def get_db() -> SurrealConnectionType:
                 )
                 db = surrealdb.Surreal(config.SURREAL_URL)
                 db.signin(
-                    {"username": config.SURREAL_USER, "password": config.SURREAL_PASS}
+                    {"user": config.SURREAL_USER, "pass": config.SURREAL_PASS}
                 )
                 db.use(config.SURREAL_NS, config.SURREAL_DB)
                 _db = db  # type: ignore[assignment] - factory union matches the Protocol structurally

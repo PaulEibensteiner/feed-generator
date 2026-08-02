@@ -13,9 +13,9 @@ Add the feed generator to your `/etc/nixos/flake.nix`:
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     
-    # Import feed generator from local path
+    # Import feed generator from a local path
     feed-generator = {
-      url = "path:/home/paul/feed-generator";
+      url = "path:/path/to/feed-generator";
     };
   };
 
@@ -47,6 +47,32 @@ Then rebuild:
 ```bash
 sudo nixos-rebuild switch --flake /etc/nixos#your-server
 ```
+
+## Interactive Environment with direnv
+
+The repository `.envrc` contains:
+
+```bash
+use flake
+dotenv .env
+```
+
+This is for interactive work only. `use flake` enters the Nix development
+shell, and `dotenv .env` exports variables used by `publish_feed.py` and local
+development commands.
+
+From the repository root:
+
+```bash
+direnv allow
+direnv reload
+```
+
+Do not use `.envrc` or `.env` as the production service configuration.
+Systemd services do not inherit your interactive shell environment. Configure
+the production hostname, author DID, and service options in NixOS, and provide
+SurrealDB credentials through `surrealdbUserFile` and
+`surrealdbPasswordFile` backed by `sops-nix`.
 
 ## 🔧 Configuration Reference
 
@@ -88,15 +114,17 @@ services.indexer-feed = {
 services.feed-generator = {
   enable = true;
   package = null;                  # null = build from source
-  host = "127.0.0.1";              # Bind address (use "0.0.0.0" for production)
+  host = "127.0.0.1";              # Funnel/reverse proxy target
   port = 8080;                     # Port
+  hostname = "feed.example.com";  # Public HTTPS hostname
+  surrealFeedAuthorDid = "did:plc:...";
   surrealdbHost = "127.0.0.1";
   surrealdbPort = 8000;
-  surrealdbUser = "root";
-  surrealdbPassword = "surrealroot";
+  surrealdbUserFile = config.sops.secrets.surrealdb_user.path;
+  surrealdbPasswordFile = config.sops.secrets.surrealdb_password.path;
   workers = 1;                     # Gunicorn workers (increase for production)
   logLevel = "info";               # debug, info, warning, error, critical
-  openFirewall = true;             # Open port in firewall
+  openFirewall = false;            # Funnel does not require a public port
 };
 ```
 
@@ -161,7 +189,7 @@ Check if port 8000 is already in use.
 For development builds, use `nix develop` to get all dependencies:
 
 ```bash
-cd /home/paul/feed-generator
+cd /path/to/feed-generator
 nix develop
 cd indexer && cargo build --release
 ```
