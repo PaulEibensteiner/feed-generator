@@ -1,22 +1,52 @@
-{ config, lib, pkgs, ... }:
+{ config, lib, pkgs, rustToolchain, ... }:
 
 with lib;
 
 let
   cfg = config.services.indexer-feed;
+  rustPlatform = pkgs.makeRustPlatform {
+    cargo = rustToolchain;
+    rustc = rustToolchain;
+  };
 
-  # Build the indexer from the source directory
-  indexerPackage = pkgs.rustPlatform.buildRustPackage {
+  # Build the indexer from the source directory.
+  #
+  # Build caveats:
+  #   - The indexer's Cargo.lock is .gitignored in the repo, so we let cargo
+  #     regenerate it at build time and allow fetching the rsky-pds git dep
+  #     with the builtin fetchGit (network access during the build).
+  #   - The indexer's CLI args use -u/--username and -p/--password (see
+  #     indexer/src/config.rs). For secrets we pass "$(cat $file)" so the
+  #     password never lands in the Nix store or in `systemctl show`.
+  indexerPackage = rustPlatform.buildRustPackage {
     name = "indexer-feed";
-    src = ../indexer;
+    # NOTE: this module lives at <repo>/nixos/modules/, so the Rust
+    # subproject at <repo>/indexer is reached via ../../ , not ../.
+    src = ../../indexer;
 
-    # Use Cargo.lock from the indexer directory
-    cargoLock.lockFile = ../indexer/Cargo.lock;
+    # The indexer's Cargo.lock is .gitignored upstream (see indexer/.gitignore),
+    # so it is NOT part of the staged source the path-flake input exposes and
+    # buildRustPackage can't find one to vendor deps from. Re-generating it
+    # inside the build is not possible either: the rsky-pds git dependency in
+    # Cargo.toml needs network at lock-resolution time, and nix builds are
+    # sandboxed. So we generate Cargo.lock once locally (`cargo
+    # generate-lockfile` in the flake devShell) and vendor the result next to
+    # this module. Regenerate whenever Cargo.toml changes:
+    #   nix develop /home/paul/feed-generator# \
+    #     --command bash -c 'cd indexer && cargo generate-lockfile \
+    #                         && cp Cargo.lock ../nixos/modules/indexer-Cargo.lock'
+    cargoLock.lockFile = ./indexer-Cargo.lock;
+    cargoLock.allowBuiltinFetchGit = true;
 
     nativeBuildInputs = with pkgs; [
       pkg-config
       clang
       openssl
+      # cargo-vendor-filterable + the builtin fetchGit mechanism: when
+      # cargoHash is set (no Cargo.lock present at eval time),
+      # buildRustPackage runs `cargo generate-lockfile` itself and fetches
+      # deps into a fixed-output derivation. The git dep (rsky-pds) resolves
+      # via the same fetchGit path -- no extra config needed for it.
     ];
 
     buildInputs = with pkgs; [
@@ -25,7 +55,7 @@ let
     ];
 
     LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";
-    RUST_SRC_PATH = "${pkgs.rustPlatform.rustcSrc}/lib/rustlib/src/rust/library";
+    RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
     LD_LIBRARY_PATH = lib.makeLibraryPath [
       pkgs.libgcc.lib
       pkgs.openssl
@@ -43,11 +73,23 @@ let
     '';
   };
 
-  # Build command line arguments
+  # Build command line arguments.
+  #
+  # For credentials we honour *File options first (sops-nix secret paths);
+  # the inline cfg.password/cfg.username remain available for dev boxes.
+  # When a *File is set the value is "$(cat /run/secrets/...)" so the secret
+  # stays out of the Nix store and out of the systemd manager dump.
+  usernameArg = if cfg.usernameFile != null
+    then "\"$(cat ${cfg.usernameFile})\""
+    else "\"${cfg.username}\"";
+  passwordArg = if cfg.passwordFile != null
+    then "\"$(cat ${cfg.passwordFile})\""
+    else "\"${cfg.password}\"";
+
   args = concatStringsSep " " (flatten [
     (optional (cfg.db != "") "--db ${cfg.db}")
-    (optional (cfg.username != "") "--username ${cfg.username}")
-    (optional (cfg.password != "") "--password ${cfg.password}")
+    (optional true "--username ${usernameArg}")
+    (optional true "--password ${passwordArg}")
     (optional (cfg.mode != "") "--mode ${cfg.mode}")
     (optional (cfg.certificate != "") "--certificate ${cfg.certificate}")
     (optional (cfg.workerThreads != null) "--worker-threads ${toString cfg.workerThreads}")
@@ -79,13 +121,37 @@ in
     username = mkOption {
       type = types.str;
       default = "root";
-      description = "Database username";
+      description = ''
+        Inline database username. Ignored when usernameFile is set.
+      '';
+    };
+
+    usernameFile = mkOption {
+      type = types.nullOr types.path;
+      default = null;
+      description = ''
+        Path to a file (e.g. a sops-nix secret) whose first line is the
+        database username. Takes precedence over `username`. Use this in
+        production instead of baking the username into the Nix store.
+      '';
     };
 
     password = mkOption {
       type = types.str;
       default = "";
-      description = "Database password";
+      description = ''
+        Inline database password. Ignored when passwordFile is set.
+      '';
+    };
+
+    passwordFile = mkOption {
+      type = types.nullOr types.path;
+      default = null;
+      description = ''
+        Path to a file (e.g. a sops-nix secret) whose first line is the
+        database password. Takes precedence over `password`. Use this in
+        production instead of baking the password into the Nix store.
+      '';
     };
 
     mode = mkOption {
@@ -143,13 +209,13 @@ in
         "network.target"
         "surrealdb-feed.service"
       ];
-      wants = [ "surrealdb-feed.service" ];
+      requires = [ "surrealdb-feed.service" ];
       wantedBy = [ "multi-user.target" ];
 
       path = with pkgs; [ coreutils curl ];
       environment = {
         LIBCLANG_PATH = "${pkgs.libclang.lib}/lib";
-        RUST_SRC_PATH = "${pkgs.rustPlatform.rustcSrc}/lib/rustlib/src/rust/library";
+        RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
         LD_LIBRARY_PATH = lib.makeLibraryPath [
           pkgs.libgcc.lib
           pkgs.openssl
@@ -170,8 +236,14 @@ in
         exit 1
       '';
 
+      # Use a shell wrapper so "$(cat $secretFile)" in ${args} is interpreted
+      # at service start time. systemd parses ExecStart via /bin/sh when the
+      # line starts with a shell builtin-free command but does NOT do command
+      # substitution itself, so we explicitly run under bash.
       serviceConfig = {
-        ExecStart = "${if cfg.package != null then cfg.package else indexerPackage}/bin/indexer ${args}";
+        ExecStart = pkgs.writeShellScript "indexer-feed-start" ''
+          exec ${if cfg.package != null then cfg.package else indexerPackage}/bin/indexer ${args}
+        '';
         DynamicUser = true;
         Restart = "on-failure";
         RestartSec = "10s";

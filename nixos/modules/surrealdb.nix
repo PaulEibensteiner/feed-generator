@@ -5,12 +5,54 @@ with lib;
 let
   cfg = config.services.surrealdb-feed;
 
-  # Format extraFlags from structured options
-  extraFlags = concatLists (mapAttrsToList (name: value:
-    if value == null then [] else ["--${name}" (toString value)]
-  ) {
-    inherit (cfg) user pass;
-  });
+  # Prebuilt SurrealDB binary fetched from upstream GitHub releases.
+  #
+  # Why we don't use pkgs.surrealdb here:
+  # SurrealDB >= 2.0 is BSL-1.1 licensed, and cache.nixos.org is not
+  # allowed to redistribute BSL binaries. As a result, pkgs.surrealdb
+  # always falls back to a ~10 minute from-source build of SurrealDB
+  # and all of its Rust dependencies. The upstream release tarball is
+  # a static musl binary, so we just download and patch it (seconds).
+  # This mirrors the surrealdbPrebuilt derivation in the project flake.nix
+  # devShell so module consumers get the same fast fetch.
+  surrealdbPrebuilt =
+    let
+      version = "3.2.0";
+    in
+    pkgs.stdenv.mkDerivation {
+      pname = "surrealdb";
+      inherit version;
+      # Note: filename has 'v' prefix in front of version (surreal-v3.2.0...)
+      src = pkgs.fetchurl {
+        url = "https://github.com/surrealdb/surrealdb/releases/download/v${version}/surreal-v${version}.linux-amd64.tgz";
+        # sha256 published on the v3.2.0 GitHub release page
+        sha256 = "sha256:9c0a9ae29444f3b144a1261fc923116b0e10a3cbadc478cabc9009b3beb9bb3a";
+      };
+      nativeBuildInputs = [ pkgs.autoPatchelfHook ];
+      buildInputs = [ pkgs.stdenv.cc.cc.lib ];
+      dontConfigure = true;
+      dontBuild = true;
+      sourceRoot = ".";
+      installPhase = ''
+        runHook preInstall
+        mkdir -p $out/bin
+        install -Dm755 surreal $out/bin/surreal
+        runHook postInstall
+      '';
+    };
+
+  credentialArg = inlineValue: file:
+    if file != null
+    then ''"$(${pkgs.coreutils}/bin/head -n 1 ${escapeShellArg (toString file)})"''
+    else escapeShellArg inlineValue;
+
+  startScript = pkgs.writeShellScript "surrealdb-feed-start" ''
+    exec ${cfg.package}/bin/surreal start \
+      --bind ${escapeShellArg "${cfg.host}:${toString cfg.port}"} \
+      --username ${credentialArg cfg.user cfg.userFile} \
+      --password ${credentialArg cfg.pass cfg.passFile} \
+      -- ${escapeShellArg cfg.dbPath}
+  '';
 
 in
 {
@@ -19,8 +61,12 @@ in
 
     package = mkOption {
       type = types.package;
-      default = pkgs.surrealdb;
-      description = "The surrealdb package to use";
+      default = surrealdbPrebuilt;
+      defaultText = literalExpression "prebuilt surreal v3.2.0 binary from GitHub releases";
+      description = ''
+        The surrealdb package to use. Defaults to a fetchurl of the upstream
+        binary (avoids the ~10 minute BSL from-source build of pkgs.surrealdb).
+      '';
     };
 
     dbPath = mkOption {
@@ -48,13 +94,38 @@ in
     user = mkOption {
       type = types.str;
       default = "root";
-      description = "Username for database authentication";
+      description = ''
+        Inline database username for authentication. Ignored when userFile is set.
+      '';
+    };
+
+    userFile = mkOption {
+      type = types.nullOr types.path;
+      default = null;
+      description = ''
+        Path to a file (e.g. a sops-nix secret) whose first line is the
+        database username. Takes precedence over `user`. Use this in
+        production instead of baking the username into the Nix store.
+      '';
     };
 
     pass = mkOption {
       type = types.str;
       default = "";
-      description = "Password for database authentication";
+      description = ''
+        Inline database password for authentication. Ignored when passFile
+        is set.
+      '';
+    };
+
+    passFile = mkOption {
+      type = types.nullOr types.path;
+      default = null;
+      description = ''
+        Path to a file (e.g. a sops-nix secret) whose first line is the
+        database password. Takes precedence over `pass`. Use this in
+        production instead of baking the password into the Nix store.
+      '';
     };
 
     openFirewall = mkOption {
@@ -70,7 +141,7 @@ in
       after = [ "network.target" ];
       wantedBy = [ "multi-user.target" ];
       serviceConfig = {
-        ExecStart = "${cfg.package}/bin/surreal start --bind ${cfg.host}:${toString cfg.port} ${concatStringsSep " " extraFlags} -- ${cfg.dbPath}";
+        ExecStart = startScript;
         DynamicUser = true;
         Restart = "on-failure";
         StateDirectory = "surrealdb-feed";

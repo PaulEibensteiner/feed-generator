@@ -50,7 +50,9 @@ outputs = { self, nixpkgs, feed-generator, ... }: {
   nixosConfigurations.my-server = nixpkgs.lib.nixosSystem {
     system = "x86_64-linux";
     modules = [
-      feed-generator.nixosModules.default
+      feed-generator.nixosModules.surrealdb-feed
+      feed-generator.nixosModules.indexer-feed
+      feed-generator.nixosModules.feed-generator
       ({ config, ... }: {
         services.feed-generator.enable = true;
         services.surrealdb-feed.pass = "your_strong_password";

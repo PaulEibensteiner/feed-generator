@@ -8,6 +8,21 @@
       url = "github:nix-community/fenix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    pyproject-nix = {
+      url = "github:pyproject-nix/pyproject.nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    uv2nix = {
+      url = "github:pyproject-nix/uv2nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.pyproject-nix.follows = "pyproject-nix";
+    };
+    pyproject-build-systems = {
+      url = "github:pyproject-nix/build-system-pkgs";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.pyproject-nix.follows = "pyproject-nix";
+      inputs.uv2nix.follows = "uv2nix";
+    };
   };
 
   outputs =
@@ -16,71 +31,22 @@
       nixpkgs,
       flake-utils,
       fenix,
+      pyproject-nix,
+      uv2nix,
+      pyproject-build-systems,
     }:
     {
       # NixOS modules that can be imported in your /etc/nixos/flake.nix
       nixosModules = {
         surrealdb-feed = import ./nixos/modules/surrealdb.nix;
-        indexer-feed = import ./nixos/modules/indexer.nix;
-        feed-generator = import ./nixos/modules/feed-generator.nix;
-
-        # Combined module that enables all services with sensible defaults
-        default = { config, lib, ... }:
-        with lib;
-        {
-          imports = [
-            self.nixosModules.surrealdb-feed
-            self.nixosModules.indexer-feed
-            self.nixosModules.feed-generator
-          ];
-
-          config = mkIf config.services.feed-generator.enable {
-            # Configure all three services to work together
-            services.surrealdb-feed = {
-              enable = true;
-              port = 8000;
-              user = "root";
-              pass = "surrealroot";  # Use a stronger password in production!
-              openFirewall = false;  # Set to true if accessing from outside
-            };
-
-            services.indexer-feed = {
-              enable = true;
-              db = "ws://127.0.0.1:8000";
-              username = "root";
-              password = "surrealroot";
-              mode = "jetstream";
-              verbosity = 1;
-            };
-
-            services.feed-generator = {
-              enable = true;
-              port = 8080;
-              surrealdbHost = "127.0.0.1";
-              surrealdbPort = 8000;
-              surrealdbUser = "root";
-              surrealdbPassword = "surrealroot";
-              workers = 1;  # Increase for production
-              openFirewall = true;  # Open to the world for ATProto access
-            };
-
-            networking.firewall.allowedTCPPorts = [ 8080 ];
-          };
+        indexer-feed = { pkgs, ... }@moduleArgs:
+          import ./nixos/modules/indexer.nix (moduleArgs // {
+            rustToolchain = fenix.packages.${pkgs.stdenv.hostPlatform.system}.stable.toolchain;
+          });
+        feed-generator = import ./nixos/modules/feed-generator.nix {
+          inherit pyproject-nix uv2nix pyproject-build-systems;
         };
-      };
 
-      # Example NixOS configuration for production
-      nixosConfigurations.feed-server = nixpkgs.lib.nixosSystem {
-        system = "x86_64-linux";
-        modules = [
-          self.nixosModules.default
-          ({ config, lib, ... }: {
-            # Production-specific overrides
-            services.surrealdb-feed.pass = "CHANGE_ME_STRONG_PASSWORD";
-            services.feed-generator.workers = 4;
-            system.stateVersion = "24.11";
-          })
-        ];
       };
     } // flake-utils.lib.eachDefaultSystem (
       system:
@@ -106,14 +72,35 @@
           ])
         ];
 
-        # Python environment - use uv for package management
-        # Only provide base Python, let uv handle the rest
+        # Base Python environment for the development shell; project
+        # dependencies are resolved by uv2nix from uv.lock.
         pythonEnv = pkgs.python312.withPackages (
           ps: with ps; [
             setuptools
             pip
           ]
         );
+
+        feedWorkspace = uv2nix.lib.workspace.loadWorkspace {
+          workspaceRoot = ./feed-generator;
+        };
+        feedPythonSet =
+          (pkgs.callPackage pyproject-nix.build.packages {
+            python = pkgs.python311;
+          }).overrideScope (
+            nixpkgs.lib.composeManyExtensions [
+              pyproject-build-systems.overlays.wheel
+              (feedWorkspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
+              (final: prev: {
+                peewee = prev.peewee.overrideAttrs (old: {
+                  nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ final.resolveBuildSystem {
+                    setuptools = [ ];
+                  };
+                });
+              })
+            ]
+          );
+        feedGeneratorEnv = feedPythonSet.mkVirtualEnv "feed-generator-env" feedWorkspace.deps.default;
 
         # Prebuilt SurrealDB binary fetched from upstream GitHub releases.
         #
@@ -150,6 +137,8 @@
           };
       in
       {
+        packages.feed-generator = feedGeneratorEnv;
+
         # Development shell for the entire project
         #
         # Attribute placement in mkShell:
@@ -172,7 +161,7 @@
             # Rust toolchain (cargo, rustc, clippy, rustfmt, ...)
             rustToolchain
 
-            # Python and uv (project's Python deps are managed by uv, not nix)
+            # Python and uv for local development and dependency management
             pythonEnv
             pkgs.uv
 

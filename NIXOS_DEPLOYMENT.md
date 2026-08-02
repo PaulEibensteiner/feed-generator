@@ -23,8 +23,10 @@ Add the feed generator to your `/etc/nixos/flake.nix`:
     nixosConfigurations.your-server = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
       modules = [
-        # Import the combined module
-        feed-generator.nixosModules.default
+        # Import the service modules
+        feed-generator.nixosModules.surrealdb-feed
+        feed-generator.nixosModules.indexer-feed
+        feed-generator.nixosModules.feed-generator
         
         ({ config, ... }: {
           # Enable the services
@@ -45,27 +47,6 @@ Then rebuild:
 ```bash
 sudo nixos-rebuild switch --flake /etc/nixos#your-server
 ```
-
-### Option B: Use the Built-in Production Config
-
-For a dedicated feed generator server, use the pre-configured flake output:
-
-```nix
-# In your /etc/nixos/flake.nix
-inputs = {
-  nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-  feed-generator = {
-    url = "path:/home/paul/feed-generator";
-  };
-};
-
-outputs = { self, nixpkgs, feed-generator, ... }: {
-  # Use the built-in configuration
-  nixosConfigurations.feed-server = feed-generator.nixosConfigurations.feed-server;
-};
-```
-
-Modify the production config in [flake.nix](flake.nix) to override defaults.
 
 ## 🔧 Configuration Reference
 

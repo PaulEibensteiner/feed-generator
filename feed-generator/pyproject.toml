@@ -10,6 +10,7 @@ dependencies = [
   "Flask~=2.3.2",
   "python-dotenv~=1.0.0",
   "surrealdb",
+  "gunicorn",
 ]
 
 [build-system]

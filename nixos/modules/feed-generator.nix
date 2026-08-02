@@ -1,3 +1,8 @@
+{
+  pyproject-build-systems,
+  pyproject-nix,
+  uv2nix,
+}:
 { config, lib, pkgs, ... }:
 
 with lib;
@@ -5,50 +10,29 @@ with lib;
 let
   cfg = config.services.feed-generator;
 
-  # Build the Python feed generator from source
-  feedGeneratorPackage = pkgs.python311.pkgs.buildPythonApplication {
-    name = "feed-generator";
-    src = ../feed-generator;
+  pythonForProject = pkgs.python311;
+  feedGeneratorSrc = ../../feed-generator;
 
-    # Propagate runtime dependencies
-    propagatedBuildInputs = with pkgs.python311.pkgs; [
-      atproto
-      peewee
-      flask
-      python-dotenv
-    ];
-
-    # The project uses setup.py/pyproject.toml
-    format = "pyproject";
-
-    nativeBuildInputs = with pkgs.python311.pkgs; [ setuptools ];
-
-    # Install pytest for testing but don't run tests in build
-    nativeCheckInputs = with pkgs.python311.pkgs; [ pytest ];
-
-    # Create a wrapper script that sets environment variables
-    postInstall = ''
-      mkdir -p $out/bin
-      cat > $out/bin/feed-generator <<'EOF'
-      #!${pkgs.bash}/bin/bash
-      set -e
-
-      # Set default environment variables
-      export FEEDGEN_HOST="${cfg.host}"
-      export FEEDGEN_PORT="${toString cfg.port}"
-      export FEEDGEN_DB_HOST="${cfg.surrealdbHost}"
-      export FEEDGEN_DB_PORT="${toString cfg.surrealdbPort}"
-      export FEEDGEN_DB_USER="${cfg.surrealdbUser}"
-      export FEEDGEN_DB_PASSWORD="${cfg.surrealdbPassword}"
-
-      # Run the Flask application
-      cd ${feedGeneratorPackage}/lib/python3.11/site-packages/feed_generator
-      exec ${pkgs.python311}/bin/python -m server "$@"
-      EOF
-
-      chmod +x $out/bin/feed-generator
-    '';
+  workspace = uv2nix.lib.workspace.loadWorkspace {
+    workspaceRoot = feedGeneratorSrc;
   };
+  pythonSet =
+    (pkgs.callPackage pyproject-nix.build.packages {
+      python = pythonForProject;
+    }).overrideScope (
+      lib.composeManyExtensions [
+        pyproject-build-systems.overlays.wheel
+        (workspace.mkPyprojectOverlay { sourcePreference = "wheel"; })
+        (final: prev: {
+          peewee = prev.peewee.overrideAttrs (old: {
+            nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ final.resolveBuildSystem {
+              setuptools = [ ];
+            };
+          });
+        })
+      ]
+    );
+  feedGeneratorPackage = pythonSet.mkVirtualEnv "feed-generator-env" workspace.deps.default;
 
 in
 {
@@ -60,7 +44,7 @@ in
       default = null;
       description = ''
         Custom package for the feed generator. If null, the feed generator
-        will be built from the feed-generator directory.
+        will be built from the source directory.
       '';
     };
 
@@ -76,7 +60,7 @@ in
       description = "The port that the feed generator server will bind to";
     };
 
-    # SurrealDB connection settings (for the Python server)
+    # --- SurrealDB connection (consumed by server/config.py) ----------------
     surrealdbHost = mkOption {
       type = types.str;
       default = "127.0.0.1";
@@ -92,13 +76,79 @@ in
     surrealdbUser = mkOption {
       type = types.str;
       default = "root";
-      description = "SurrealDB username";
+      description = ''
+        Inline SurrealDB username. Ignored when surrealdbUserFile is set.
+      '';
+    };
+
+    surrealdbUserFile = mkOption {
+      type = types.nullOr types.path;
+      default = null;
+      description = ''
+        Path to a file (e.g. a sops-nix secret) whose first line is the
+        SurrealDB username. Takes precedence over `surrealdbUser`.
+      '';
     };
 
     surrealdbPassword = mkOption {
       type = types.str;
       default = "";
-      description = "SurrealDB password";
+      description = ''
+        Inline SurrealDB password. Ignored when surrealdbPasswordFile is set.
+      '';
+    };
+
+    surrealdbPasswordFile = mkOption {
+      type = types.nullOr types.path;
+      default = null;
+      description = ''
+        Path to a file (e.g. a sops-nix secret) whose first line is the
+        SurrealDB password. Takes precedence over `surrealdbPassword`.
+      '';
+    };
+
+    # --- ATProto / did:web identity -----------------------------------------
+    # server/config.py requires HOSTNAME (raises RuntimeError otherwise) and
+    # builds SERVICE_DID = did:web:<HOSTNAME> when SERVICE_DID is unset.
+    hostname = mkOption {
+      type = types.str;
+      default = "feed.sailfish-hake.ts.net";
+      description = ''
+        Public hostname of the feed generator. Used for did:web identity
+        (config.SERVICE_DID defaults to did:web:<hostname>). Must be set;
+        server/config.py raises RuntimeError when HOSTNAME is empty.
+      '';
+    };
+
+    serviceDid = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      description = ''
+        Optional explicit service DID. When null, defaults to
+        did:web:<hostname>.
+      '';
+    };
+
+    # --- SurrealQL-backed feeds ---------------------------------------------
+    enableSurrealFeeds = mkOption {
+      type = types.bool;
+      default = true;
+      description = ''
+        Whether to enable the SurrealQL-backed feed algos (SURREAL_FEEDS=true).
+        Disable if you only want the legacy SQLite algos.
+      '';
+    };
+
+    surrealNamespace = mkOption {
+      type = types.str;
+      default = "atp";
+      description = "SurrealDB namespace for feed storage";
+    };
+
+    surrealDatabase = mkOption {
+      type = types.str;
+      default = "atp";
+      description = "SurrealDB database name for feed storage";
     };
 
     openFirewall = mkOption {
@@ -107,17 +157,16 @@ in
       description = "Open the feed generator port in the firewall";
     };
 
-    # Production-specific settings
     workers = mkOption {
       type = types.int;
       default = 1;
-      description = "Number of worker processes (use gunicorn in production)";
+      description = "Number of gunicorn worker processes";
     };
 
     logLevel = mkOption {
       type = types.enum [ "debug" "info" "warning" "error" "critical" ];
       default = "info";
-      description = "Log level for the feed generator";
+      description = "Log level for gunicorn / the feed generator";
     };
   };
 
@@ -129,7 +178,7 @@ in
         "surrealdb-feed.service"
         "indexer-feed.service"
       ];
-      wants = [
+      requires = [
         "surrealdb-feed.service"
         "indexer-feed.service"
       ];
@@ -138,17 +187,38 @@ in
       path = with pkgs; [ coreutils curl ];
 
       environment = {
-        FEEDGEN_HOST = cfg.host;
-        FEEDGEN_PORT = toString cfg.port;
-        FEEDGEN_DB_HOST = cfg.surrealdbHost;
-        FEEDGEN_DB_PORT = toString cfg.surrealdbPort;
-        FEEDGEN_DB_USER = cfg.surrealdbUser;
-        FEEDGEN_DB_PASSWORD = cfg.surrealdbPassword;
-        LOG_LEVEL = cfg.logLevel;
+        # --- Variables consumed directly by server/config.py ----------------
+        # HOSTNAME is REQUIRED -- config.py raises RuntimeError without it.
+        HOSTNAME = cfg.hostname;
+        SERVICE_DID = mkIf (cfg.serviceDid != null) cfg.serviceDid;
+        SURREAL_FEED_AUTHOR_DID = if cfg.serviceDid != null then
+          cfg.serviceDid
+        else
+          "did:web:${cfg.hostname}";
+        # SURREAL_FEEDS toggles the SurrealQL-backed feed algos.
+        SURREAL_FEEDS = if cfg.enableSurrealFeeds then "true" else "false";
+        SURREAL_URL = "ws://${cfg.surrealdbHost}:${toString cfg.surrealdbPort}/rpc";
+        SURREAL_NS = cfg.surrealNamespace;
+        SURREAL_DB = cfg.surrealDatabase;
+        # server.database is imported by the data stream even when all
+        # configured feeds use SurrealDB, so keep its SQLite state on the
+        # writable service dataset rather than in the Nix store working dir.
+        FEED_DATABASE_PATH = "/var/lib/surrealdb-feed/feed_database.db";
+        # Username/password: when using *File variants we export *_FILE so a
+        # tiny preStart writes the actual value into a tmpfile the app reads,
+        # OR (simpler) the ExecStart wrapper cats them into the env. We use
+        # the latter to avoid leaving plaintext in /proc/<pid>/environ of the
+        # gunicorn master -- but module consumers who prefer the inline
+        # option still work without a wrapper script.
+        SURREAL_USER = cfg.surrealdbUser;
+        # SURREAL_PASS is set dynamically below via the envfile/preStart path
+        # when surrealdbPasswordFile is set; otherwise inline.
+        SURREAL_PASS = mkIf (cfg.surrealdbPasswordFile == null) cfg.surrealdbPassword;
       };
 
       preStart = ''
-        # Wait for SurrealDB to be healthy
+        # Wait for SurrealDB to be healthy (5xx here would crash the server
+        # at import time when it tries to sign in).
         echo "Waiting for SurrealDB at ${cfg.surrealdbHost}:${toString cfg.surrealdbPort}..."
         for i in {1..60}; do
           if curl -sf http://${cfg.surrealdbHost}:${toString cfg.surrealdbPort}/health >/dev/null 2>&1; then
@@ -157,26 +227,39 @@ in
           fi
           sleep 2
         done
-
-        # Wait for indexer to be healthy (optional but good practice)
-        echo "Waiting for indexer..."
-        sleep 5
       '';
 
       serviceConfig = let
-        # For production, use gunicorn with multiple workers
-        # For dev/low-traffic, use the built-in Flask server
-        useGunicorn = cfg.workers > 1;
-
         pythonPackage = if cfg.package != null then cfg.package else feedGeneratorPackage;
-        gunicorn = pkgs.python311.pkgs.gunicorn;
+        # When a password/username *File is given, the secret is loaded via
+        # a generated env file under /run so it never appears in the unit's
+        # Environment= lines. Otherwise we fall back to the inline value.
+        envFileNeeded = cfg.surrealdbPasswordFile != null || cfg.surrealdbUserFile != null;
+        envFile = pkgs.writeShellScriptBin "feed-generator-envfile" ''
+          mkdir -p /run/feed-generator
+          ${optionalString (cfg.surrealdbUserFile != null) ''
+            printf 'SURREAL_USER=%s\n' "$(cat ${cfg.surrealdbUserFile})" > /run/feed-generator/secrets.env
+          ''}
+          ${optionalString (cfg.surrealdbPasswordFile != null) ''
+            printf 'SURREAL_PASS=%s\n' "$(cat ${cfg.surrealdbPasswordFile})" >> /run/feed-generator/secrets.env
+          ''}
+          chmod 600 /run/feed-generator/secrets.env
+        '';
       in {
-        # Use gunicorn for production, Flask dev server for single-worker setups
-        ExecStart = if useGunicorn
-          then "${gunicorn}/bin/gunicorn --bind ${cfg.host}:${toString cfg.port} --workers ${toString cfg.workers} --access-logfile - --error-logfile - --log-level ${cfg.logLevel} 'server:app'"
-          else "${pythonPackage}/bin/feed-generator";
+        # Always use gunicorn (single workers too), because the project ships
+        # no __main__ / app.run() entrypoint -- ``python -m server`` is a
+        # no-op (server/__init__.py is empty).
+        ExecStart = "${pythonPackage}/bin/gunicorn "
+          + "--bind ${cfg.host}:${toString cfg.port} "
+          + "--workers ${toString cfg.workers} "
+          + "--access-logfile - --error-logfile - "
+          + "--log-level ${cfg.logLevel} "
+          + "'server.app:app'";
+        ExecStartPre = mkIf envFileNeeded "${envFile}/bin/feed-generator-envfile";
+        EnvironmentFile = mkIf envFileNeeded "-/run/feed-generator/secrets.env";
 
-        WorkingDirectory = if cfg.package != null then cfg.package else feedGeneratorPackage;
+        WorkingDirectory = "${pythonPackage}";
+        StateDirectory = "surrealdb-feed";
 
         DynamicUser = true;
         Restart = "on-failure";

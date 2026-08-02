@@ -58,13 +58,15 @@ In your NixOS configuration:
 }
 ```
 
-### Using the Combined Module
+### Importing the Service Modules
 
-The root `flake.nix` provides a `default` module that enables all three services together:
+The root `flake.nix` exports the three service modules individually:
 
 ```nix
 imports = [
-  (import /home/paul/feed-generator/flake.nix).nixosModules.default
+  (import /home/paul/feed-generator/flake.nix).nixosModules.surrealdb-feed
+  (import /home/paul/feed-generator/flake.nix).nixosModules.indexer-feed
+  (import /home/paul/feed-generator/flake.nix).nixosModules.feed-generator
 ];
 
 services.feed-generator.enable = true;
