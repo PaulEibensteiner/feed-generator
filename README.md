@@ -1,5 +1,11 @@
 # SurrealDB powered Feed Generator Server
 
+## Why am I not running this feed for myself and friends?
+
+- Bluesky is a privacy nightmare. Every like, comment, post etc. is broadcast publicly.
+- Any really interesting feed algorithm (using text / image embeddings for two tower models, or fuzzy logic NNs) would take up big amounts of compute just to embed pre-selected posts. I don't want to pay for a dedicated machine just for this side project.
+- Even just monitoring the firehose and saving it up to a few weeks takes up a few hundres of GB. With current disk prices something I also don't want to pay for.
+
 ## Architecture
 
 The system consists of three services:
