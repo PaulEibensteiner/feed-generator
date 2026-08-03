@@ -211,7 +211,9 @@ in
       ];
       wantedBy = [ "multi-user.target" ];
 
-      path = with pkgs; [ coreutils curl ];
+      # Query model defaults validate their bundled SurrealQL with the
+      # `surreal validate` CLI at first request.
+      path = with pkgs; [ coreutils curl config.services.surrealdb-feed.package ];
 
       environment = {
         # --- Variables consumed directly by server/config.py ----------------

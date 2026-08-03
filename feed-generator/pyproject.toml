@@ -25,6 +25,9 @@ build-backend = "setuptools.build_meta"
 include = ["server*"]
 exclude = ["tests*", "debug*"]
 
+[tool.setuptools.package-data]
+server = ["algos/queries/*.surql"]
+
 
 [dependency-groups]
 dev = [

@@ -22,8 +22,12 @@ TVariables = TypeVar("TVariables", bound=BaseModel)
 
 def validate_and_load_surrealdb_query(query_filename: str):
     query_file_path = QUERY_PATH / query_filename
+    query_text = query_file_path.read_text(encoding="utf-8")
     result = subprocess.run(
-        ["surreal", "validate", str(query_file_path)], capture_output=True, text=True
+        ["surreal", "validate", "--stdin"],
+        input=query_text,
+        capture_output=True,
+        text=True,
     )
 
     # A non-zero return code means there's a parse/syntax error
@@ -32,7 +36,7 @@ def validate_and_load_surrealdb_query(query_filename: str):
             f"SurrealQL Syntax Error in {query_file_path}:\n{result.stderr.strip()}"
         )
 
-    return query_file_path.read_text(encoding="utf-8")
+    return query_text
 
 
 def _parse_duration(value: object) -> object:
