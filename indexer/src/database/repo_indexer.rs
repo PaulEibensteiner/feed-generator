@@ -22,14 +22,27 @@ pub async fn start_full_repo_indexer(db: Surreal<Any>, max_tasks: usize) -> anyh
     let mut processed_dids: BTreeSet<String> = BTreeSet::new();
     let (tx, rx) = async_channel::bounded(10_000);
 
+    // Bound HTTP (CAR download) concurrency to a small multiple of the
+    // indexer task count. Previously this was a hardcoded 1000, which on an
+    // 8-core host with the default `num_cpus::get() * 50` (= 400) tasks let
+    // ~1000 concurrent repo-CAR downloads run ahead of the single SurrealDB
+    // writer, exhausting memory and wedging port 8000. 2x max_tasks still
+    // keeps the worker queue fed with a bit of pipelining while limiting the
+    // peak in-flight bytes to a few hundred MB instead of GiB-scale.
+    let http_concurrency = max_tasks.saturating_mul(2).max(4);
+
     let state = Arc::new(SharedState {
         rx: rx,
         db,
         http_client: Client::new(),
-        http_semaphore: Semaphore::new(1000),
+        http_semaphore: Semaphore::new(http_concurrency),
     });
 
-    info!(target: "indexer", "Spinning up {} handler tasks", max_tasks);
+    info!(
+        target: "indexer",
+        "Spinning up {} handler tasks (HTTP CAR concurrency = {})",
+        max_tasks, http_concurrency
+    );
 
     for i in 0..max_tasks {
         let state = state.clone();
