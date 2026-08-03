@@ -200,15 +200,19 @@ in
 
     systemd.services.feed-generator = {
       description = "Bluesky feed generator server";
+      # The feed server only HARD-requires SurrealDB: if SurrealDB dies the
+      # server has nothing to query. It USED to also `Requires=indexer-feed`,
+      # but an indexer restart/OOM/backfill stall must NOT take the live
+      # feed offline (Funnel 502 / did:web failures), so that hard dep was
+      # moved to `wants` (soft dependency). `after` is kept so we still get
+      # clean boot ordering when both units are enabled.
       after = [
         "network.target"
         "surrealdb-feed.service"
         "indexer-feed.service"
       ];
-      requires = [
-        "surrealdb-feed.service"
-        "indexer-feed.service"
-      ];
+      requires = [ "surrealdb-feed.service" ];
+      wants = [ "indexer-feed.service" ];
       wantedBy = [ "multi-user.target" ];
 
       # Query model defaults validate their bundled SurrealQL with the
