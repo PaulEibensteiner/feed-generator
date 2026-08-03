@@ -20,9 +20,10 @@ let
   #     password never lands in the Nix store or in `systemctl show`.
   indexerPackage = rustPlatform.buildRustPackage {
     name = "indexer-feed";
-    # NOTE: this module lives at <repo>/nixos/modules/, so the Rust
-    # subproject at <repo>/indexer is reached via ../../ , not ../.
-    src = ../../indexer;
+    # Filter the source at this boundary so changes elsewhere in the local
+    # path flake (Python, Nix modules, docs) do not change the indexer's
+    # derivation and trigger a full Rust rebuild.
+    src = lib.cleanSource ../../indexer;
 
     # The indexer's Cargo.lock is .gitignored upstream (see indexer/.gitignore),
     # so it is NOT part of the staged source the path-flake input exposes and
@@ -178,8 +179,23 @@ in
 
     maxTasks = mkOption {
       type = types.nullOr types.int;
-      default = null;
-      description = "Override parallel task count for full repo indexing (null = CPU count * 32)";
+      # IMPORTANT: do NOT default to null on production hosts. When null,
+      # the indexer falls back to `num_cpus::get() * 50` background tasks,
+      # which on an 8-core box = 400 concurrent repo backfills. Each one
+      # downloads a full content-addressed CAR blob from a PDS and fires one
+      # SurrealDB RPC per record, with no write batching. 400 of those
+      # simultaneously exhaust memory (~5.7GiB observed) and fill the
+      # SurrealDB listen backlog so /health probes time out -> downstream
+      # feed-generator saw Funnel 502s. 8 keeps the historical backfill
+      # well-mannered while still saturating the single DB writer.
+      default = 8;
+      description = ''
+        Override parallel task count for full repo indexing. Defaults to 8
+        (safe on a host that also runs SurrealDB and the feed server). Set
+        higher only on a dedicated indexing box with a tuned database.
+        Leaving this at the previous default of null makes the indexer use
+        num_cpus::get() * 50, which has been observed to wedge SurrealDB.
+      '';
     };
 
     verbosity = mkOption {
@@ -247,6 +263,14 @@ in
         DynamicUser = true;
         Restart = "on-failure";
         RestartSec = "10s";
+        # Defense-in-depth against a runaway full-mode backfill: cap the
+        # indexer's resident set so the kernel OOM-killer hits the indexer
+        # (and SurrealDB's writer queue drains) instead of letting it grow
+        # until it starves the co-located surrealdb-feed process. 2GiB is
+        # generous for jetstream (~60MiB steady) and tight enough that a
+        # wedge is stopped before /health stops answering.
+        MemoryMax = "2G";
+        MemoryHigh = "1500M";
         # No special capabilities needed for the indexer
         CapabilityBoundingSet = "";
         NoNewPrivileges = true;
