@@ -27,15 +27,11 @@ TEST_NS = "atp_test"
 TEST_DB = "atp_test"
 AUTHOR_DID = "did:plc:e2etestauthor"
 REQUESTER_DID = "did:plc:e2etestrequester"
-# Never seeded into authorized_user; used to test the allowlist denies it.
 UNAUTHORIZED_DID = "did:plc:e2etestunauthorized"
 FEED_URI = f"at://{AUTHOR_DID}/app.bsky.feed.generator/additive-weighted"
 
 SCHEMA_SQL = """
 DEFINE TABLE did SCHEMALESS;
-DEFINE TABLE authorized_user SCHEMAFULL;
-DEFINE FIELD did ON TABLE authorized_user TYPE record<did>;
-DEFINE FIELD addedAt ON TABLE authorized_user TYPE datetime DEFAULT time::now();
 DEFINE TABLE awr_settings SCHEMAFULL;
 DEFINE FIELD user ON TABLE awr_settings TYPE record<did>;
 DEFINE FIELD feed_uri ON TABLE awr_settings TYPE string;
@@ -80,6 +76,7 @@ def surreal_test_db(monkeypatch):
     monkeypatch.setattr(config, "SURREAL_NS", TEST_NS)
     monkeypatch.setattr(config, "SURREAL_DB", TEST_DB)
     monkeypatch.setattr(config, "SURREAL_FEED_AUTHOR_DID", AUTHOR_DID)
+    monkeypatch.setattr(config, "AUTHORIZED_USER_DIDS", (REQUESTER_DID,))
     monkeypatch.setattr(config, "SURREAL_FEEDS", True)
     surreal._db = None  # drop any cached connection so it targets the test db
 
@@ -90,14 +87,6 @@ def surreal_test_db(monkeypatch):
     setup_db.query(f"DEFINE DATABASE {TEST_DB};")
     setup_db.use(TEST_NS, TEST_DB)
     setup_db.query(SCHEMA_SQL)
-    setup_db.query(
-        "UPSERT type::record('authorized_user', $key) SET did = <record>$user;",
-        {
-            "key": surreal.did_to_key(REQUESTER_DID),
-            "user": surreal.did_to_full_key(REQUESTER_DID),
-        },
-    )
-
     yield
 
     surreal._db = None
@@ -186,14 +175,14 @@ def test_feed_settings_rejects_invalid_value(client, surreal_test_db):
 @pytest.mark.parametrize(
     "did,expected_status",
     [
-        (REQUESTER_DID, 200),  # seeded into authorized_user by surreal_test_db
-        (UNAUTHORIZED_DID, 403),  # never added to authorized_user
+        (REQUESTER_DID, 200),  # configured as the authorized DID
+        (UNAUTHORIZED_DID, 403),  # does not match the configured DID
     ],
 )
 def test_feed_settings_enforces_allowlist(
     real_auth_client, surreal_test_db, did, expected_status
 ):
-    """Only allowlisted DIDs may read/update feed settings; others get 403."""
+    """Only the configured DID may read/update feed settings; others get 403."""
     client = real_auth_client(did)
     resp = client.get(
         "/api/feed-settings/additive-weighted",

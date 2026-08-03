@@ -49,3 +49,10 @@ SURREAL_FEED_CACHE_TTL = int(os.environ.get("SURREAL_FEED_CACHE_TTL", "60"))
 # DID (did:plc:.. or did:web:..) that publishes the surreal feed records via
 # publish_feed.py. Feed at:// URIs are built as at://<this>/app.bsky.feed.generator/<rkey>.
 SURREAL_FEED_AUTHOR_DID = os.environ.get("SURREAL_FEED_AUTHOR_DID")
+
+# Comma-separated DIDs allowed to use this feed generator's authenticated endpoints.
+AUTHORIZED_USER_DIDS = tuple(
+    did.strip()
+    for did in os.environ.get("AUTHORIZED_USER_DIDS", "").split(",")
+    if did.strip()
+)

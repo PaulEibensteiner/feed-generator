@@ -433,17 +433,6 @@ DEFINE FIELD IF NOT EXISTS min_likes ON TABLE awr_settings TYPE int DEFAULT 0;
 // Always recomputed on every UPSERT regardless of what a SET clause supplies.
 DEFINE FIELD IF NOT EXISTS updatedAt ON TABLE awr_settings TYPE datetime VALUE time::now();
 
-// --- Feed-access allowlist ---
-//
-// feed-generator/server/auth.py::validate_auth denies (403) any requester
-// whose DID has no row here, even with an otherwise-valid JWT. Keyed by the
-// same plc_.../web_... key form as `did` (see server/surreal.py::did_to_key)
-// for an O(1) point-get. No rows are seeded here -- granting access is a
-// manual operator task, e.g.:
-//   UPSERT type::record('authorized_user', 'plc_<hex>') SET did = did:plc_<hex>;
-DEFINE TABLE IF NOT EXISTS authorized_user SCHEMAFULL;
-DEFINE FIELD IF NOT EXISTS did ON TABLE authorized_user TYPE record<did>;
-DEFINE FIELD IF NOT EXISTS addedAt ON TABLE authorized_user TYPE datetime DEFAULT time::now();
         ", // record<one | two>
     )
     .await?;

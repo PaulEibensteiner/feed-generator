@@ -136,6 +136,15 @@ in
       '';
     };
 
+    authorizedUserDids = mkOption {
+      type = types.listOf types.str;
+      default = [ ];
+      description = ''
+        DIDs allowed to use authenticated feed endpoints. Exported as the
+        comma-separated AUTHORIZED_USER_DIDS value; an empty list denies all.
+      '';
+    };
+
     # --- SurrealQL-backed feeds ---------------------------------------------
     enableSurrealFeeds = mkOption {
       type = types.bool;
@@ -210,6 +219,7 @@ in
         HOSTNAME = cfg.hostname;
         SERVICE_DID = mkIf (cfg.serviceDid != null) cfg.serviceDid;
         SURREAL_FEED_AUTHOR_DID = cfg.surrealFeedAuthorDid;
+        AUTHORIZED_USER_DIDS = concatStringsSep "," cfg.authorizedUserDids;
         # SURREAL_FEEDS toggles the SurrealQL-backed feed algos.
         SURREAL_FEEDS = if cfg.enableSurrealFeeds then "true" else "false";
         SURREAL_URL = "ws://${cfg.surrealdbHost}:${toString cfg.surrealdbPort}/rpc";

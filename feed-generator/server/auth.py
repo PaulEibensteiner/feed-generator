@@ -9,21 +9,14 @@ from atproto.exceptions import (
 )
 from flask import Request
 
-from . import surreal
+from . import config
 from .config import SERVICE_DID
-from .logger import logger
 
 _CACHE = DidInMemoryCache()
 _ID_RESOLVER = IdResolver(cache=_CACHE)
 
 _AUTHORIZATION_HEADER_NAME = "Authorization"
 _AUTHORIZATION_HEADER_VALUE_PREFIX = "Bearer "
-
-# SurrealDB table of DIDs allowed to use this feed generator; see
-# indexer/src/database/definitions.rs. Rows are added manually by an
-# operator -- the indexer/server never seed or grant access automatically.
-_AUTHORIZED_USER_TABLE = "authorized_user"
-
 
 class AuthorizationError(Exception): ...
 
@@ -33,28 +26,17 @@ class NotAllowlistedError(AuthorizationError):
 
 
 def is_authorized(did: str) -> bool:
-    """Return whether did has a row in the authorized_user allowlist table.
+    """Return whether did matches one of the configured authorized user DIDs.
 
-    Fails closed: any error querying SurrealDB (including it being
-    unreachable) is treated as "not authorized" rather than letting the
-    request through.
+    Fails closed when no authorized DID is configured.
 
     Args:
         did: The canonical DID to check (e.g. the JWT ``iss`` claim).
 
     Returns:
-        ``True`` if did is allowlisted, ``False`` otherwise (including on
-        lookup failure).
+        ``True`` if did matches the configured DID, otherwise ``False``.
     """
-    try:
-        result = surreal.query(
-            "SELECT * FROM type::record($table, $key);",
-            {"table": _AUTHORIZED_USER_TABLE, "key": surreal.did_to_key(did)},
-        )
-    except Exception:
-        logger.exception("Allowlist check failed for %s; denying request", did)
-        return False
-    return bool(result)
+    return did in config.AUTHORIZED_USER_DIDS
 
 
 def validate_auth(request: "Request") -> str:
