@@ -140,6 +140,34 @@ in
       description = "SurrealDB for feed generator";
       after = [ "network.target" ];
       wantedBy = [ "multi-user.target" ];
+
+      # RocksDB tuning for stability on spinning-rust-backed ZFS / loop-mounted
+      # ext4, where the SurrealDB 3.2.0 auto-tuned defaults (~45% of host RAM
+      # block cache, max_write_buffer_number=32) caused the accept loop to
+      # wedge under heavy indexer write load: memory climbed to ~1GiB and the
+      # WS RPC accept backlog saturated (LISTEN 7), so feed-generator's
+      # websocket handshakes timed out and the feed went offline.
+      #
+      # These bounds cap RocksDB memory at ~700MiB + overhead while keeping
+      # write throughput reasonable. Values are bytes where the env var is
+      # bytes-valued; counts are integers.
+      #
+      # Reference: https://github.com/surrealdb/surrealdb/pull/6045 (3.x env vars)
+      environment = {
+        # Block cache: ~256MiB (default is ~45% of host = ~14GiB on this box)
+        SURREAL_ROCKSDB_BLOCK_CACHE_SIZE = "268435456";
+        # Write buffer size per column family: 64MiB (default 128MiB)
+        SURREAL_ROCKSDB_WRITE_BUFFER_SIZE = "67108864";
+        # Max write buffers in-flight before flush: 4 (default 32, which
+        # multiplied by per-buffer size lets the memtables balloon to GiB)
+        SURREAL_ROCKSDB_MAX_WRITE_BUFFER_NUMBER = "4";
+        # Compaction concurrency: 2 (default 4) -- caps CPU+I/O thrash
+        SURREAL_ROCKSDB_MAX_CONCURRENT_SUBCOMPACTIONS = "2";
+        # Larger compaction readahead (default 16MiB) -- helps the loop-mounted
+        # image where random reads pay double I/O through the parent FS.
+        SURREAL_ROCKSDB_COMPACTION_READAHEAD_SIZE = "33554432";
+      };
+
       serviceConfig = {
         ExecStart = startScript;
         DynamicUser = true;
