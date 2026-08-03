@@ -51,15 +51,79 @@ SurrealConnectionType = Union[
 # blocking client is thread-safe for concurrent ``query`` calls within a single
 # process; we guard construction with a lock so two threads never race to open
 # two sockets.
+#
+# IMPORTANT: the upstream BlockingWsSurrealConnection is NOT self-healing. The
+# constructor (``surrealdb.Surreal(url)``) returns an object whose underlying
+# ``socket`` is ``None``; the socket is only opened lazily inside the first
+# ``_send`` (i.e. the first signin/query). If that first socket attempt times
+# out (SurrealDB wedged, port 8000 backlog saturated -- exactly the failure
+# mode that took the feed offline on 2026-08-03), the cached connection object
+# is left in a permanently dead state: its ``signin`` never ran, and every
+# subsequent request returns the SAME dead object and bashes SurrealDB with
+# yet another fresh WS handshake attempt.
+#
+# To prevent that we (a) eagerly open + signin the connection at startup so
+# the gunicorn workers don't all do it on the first request, and (b) treat a
+# cached connection whose underlying socket looks dead as "stale" and rebuild
+# it transparently on every ``get_db()`` call until one connects cleanly.
 _db_lock = threading.Lock()
 _db: Optional[SurrealConnectionType] = None
 
 
-def get_db() -> SurrealConnectionType:
-    """Return the lazily-created, signed-in SurrealDB singleton connection.
+def _open_connection() -> SurrealConnectionType:
+    """Open, sign in, and select NS/DB on a brand-new SurrealDB connection.
 
-    Logs and raises :class:`RuntimeError` if Surreal feeds are disabled in config
-    (keeps callers explicit about the failure mode rather than silently no-op'ing).
+    Returns the live connection; raises whatever the underlying client raises
+    (handshake timeout, auth error, ...) so the caller can decide retry policy.
+    """
+    logger.info(
+        "Opening new SurrealDB connection to %s (ns=%s db=%s)",
+        config.SURREAL_URL,
+        config.SURREAL_NS,
+        config.SURREAL_DB,
+    )
+    db = surrealdb.Surreal(config.SURREAL_URL)
+    # signin() drives the first WS handshake; if this succeeds the socket is
+    # up and authenticated in one round-trip. On timeout/failure the caller
+    # must NOT cache ``db`` (see get_db docstring).
+    db.signin({"user": config.SURREAL_USER, "pass": config.SURREAL_PASS})
+    db.use(config.SURREAL_NS, config.SURREAL_DB)
+    return db  # type: ignore[return-value]
+
+
+def _is_db_alive(db: Any) -> bool:
+    """Heuristic check for whether a cached connection still has a live socket.
+
+    The official ``BlockingWsSurrealConnection`` exposes its underlying socket
+    as ``db.socket`` -- when that is ``None`` the connection has either never
+    connected or has been torn down, and the object is permanently dead: every
+    subsequent request will try a fresh ``ws_sync.connect`` inside ``_send``,
+    so caching it just bashes the server with reconnects. We discard such
+    objects in ``get_db`` so the next caller pays for one clean reconnect
+    instead. For other backends (HTTP, embedded) we assume alive and let the
+    next query fail loudly; the WS path is the one with the stuck-dead bug.
+    """
+    socket = getattr(db, "socket", None)
+    if socket is None:
+        # Only the WS path has the stuck-dead bug; HTTP/embedded connections
+        # may legitimately not expose a socket attribute, so don't churn them.
+        return not config.SURREAL_URL.startswith(("ws://", "wss://"))
+    return True
+
+
+def get_db() -> SurrealConnectionType:
+    """Return a live SurrealDB connection, transparently rebuilding dead ones.
+
+    Caches a single signed-in connection per process behind a lock. On every
+    call it checks the cached connection's underlying socket: if it has died
+    (e.g. SurrealDB wedged and the previous handshake timed out, leaving the
+    SDK object permanently unusable), the stale object is discarded and a fresh
+    connection is opened. This turns the previous "feed stays down until the
+    gunicorn worker is recycled" failure mode into a transient retry.
+
+    Logs and raises :class:`RuntimeError` if Surreal feeds are disabled in
+    config (keeps callers explicit about the failure mode rather than silently
+    no-op'ing).
     """
     global _db
     if not config.SURREAL_FEEDS:
@@ -67,23 +131,35 @@ def get_db() -> SurrealConnectionType:
             "SurrealDB feeds are disabled (SURREAL_FEEDS is falsy); "
             "the surreal client must not be used in this mode."
         )
-    if _db is None:
-        with _db_lock:
-            if _db is None:  # double-checked locking
-                logger.info(
-                    "Connecting to SurrealDB at %s (ns=%s db=%s)",
-                    config.SURREAL_URL,
-                    config.SURREAL_NS,
-                    config.SURREAL_DB,
-                )
-                db = surrealdb.Surreal(config.SURREAL_URL)
-                db.signin(
-                    {"user": config.SURREAL_USER, "pass": config.SURREAL_PASS}
-                )
-                db.use(config.SURREAL_NS, config.SURREAL_DB)
-                _db = db  # type: ignore[assignment] - factory union matches the Protocol structurally
-    assert _db is not None
+    # Fast path: cached connection is still alive. No lock needed for the read;
+    # if it ever raced with a concurrent rebuild the worst case is two live
+    # connections briefly coexisting (the loser just replaces the winner's
+    # cache, both are valid).
+    if _db is not None and _is_db_alive(_db):
+        return _db
+
+    with _db_lock:
+        # Re-check inside the lock; another thread may have rebuilt it already.
+        if _db is not None and _is_db_alive(_db):
+            return _db
+        new_db = _open_connection()
+        _db = new_db
     return _db
+
+
+def warm_connection() -> None:
+    """Open the singleton SurrealDB connection eagerly at process startup.
+
+    Called from ``app.py``'s import-time setup so that the first incoming
+    request doesn't pay the WS handshake cost, and so that a misconfigured
+    SURREAL_URL fails loudly at boot rather than surfacing as a 500 on the
+    first feed view. Failures are logged but not fatal: the first request
+    will retry via ``get_db``.
+    """
+    try:
+        get_db()
+    except Exception as exc:  # noqa: BLE001 - startup must not crash on DB down
+        logger.warning("Initial SurrealDB connection failed; will retry: %s", exc)
 
 
 def query(sql: str, vars: Optional[dict[str, Any]] = None) -> Any:
@@ -101,18 +177,37 @@ def query(sql: str, vars: Optional[dict[str, Any]] = None) -> Any:
     Raises:
         :class:`RuntimeError`: If Surreal feeds are disabled or the query errors.
     """
-    db = get_db()
     try:
-        response = db.query_raw(sql, vars or {})
-        db.check_response_for_error(response, "query")
-        db.check_response_for_result(response, "query")
-        result = response["result"][-1]
-        if result.get("status") == "ERR":
-            raise parse_query_error(result)
-        return result["result"]
-    except Exception as exc:  # noqa: BLE001 - log + re-raise as RuntimeError
-        logger.exception("SurrealQL query failed: %s", sql)
-        raise RuntimeError(f"SurrealQL query failed: {exc}") from exc
+        return _query_once(sql, vars)
+    except Exception as first_exc:
+        # If the cached connection died mid-request (handshake timeout, socket
+        # reset, ...), drop the stale singleton so the next call re-opens.
+        # Give it ONE retry -- don't loop on a persistently-wedged DB, that
+        # would just amplify load.
+        global _db
+        with _db_lock:
+            _db = None
+        logger.warning(
+            "SurrealDB query failed once; dropping cached connection and retrying: %s",
+            first_exc,
+        )
+        try:
+            return _query_once(sql, vars)
+        except Exception as exc:  # noqa: BLE001 - log + re-raise as RuntimeError
+            logger.exception("SurrealQL query failed (after retry): %s", sql)
+            raise RuntimeError(f"SurrealQL query failed: {exc}") from exc
+
+
+def _query_once(sql: str, vars: Optional[dict[str, Any]]) -> Any:
+    """Single attempt at running ``sql``; raises on any failure."""
+    db = get_db()
+    response = db.query_raw(sql, vars or {})
+    db.check_response_for_error(response, "query")
+    db.check_response_for_result(response, "query")
+    result = response["result"][-1]
+    if result.get("status") == "ERR":
+        raise parse_query_error(result)
+    return result["result"]
 
 
 def did_to_key(did: str) -> str:

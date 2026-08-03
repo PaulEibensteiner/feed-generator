@@ -18,6 +18,7 @@ from server.algos import (
 from server.algos.queries import AdditiveWeightedVariables
 from server.data_filter import operations_callback
 from server.auth import AuthorizationError, NotAllowlistedError, validate_auth
+from server.surreal import warm_connection
 
 app = Flask(__name__)
 
@@ -31,6 +32,14 @@ stream_thread = threading.Thread(
     ),
 )
 stream_thread.start()
+
+# Eagerly open the SurrealDB singleton so the first feed request doesn't pay
+# the WS handshake cost AND so a permanently-wedged DB (Stale connection
+# object) gets noticed/recovered at boot rather than surfacing as a 500 on
+# the first feed view. Best-effort: if the DB happens to be down at boot the
+# first request will retry via get_db().
+if config.SURREAL_FEEDS:
+    warm_connection()
 
 
 def sigint_handler(*_):
@@ -157,7 +166,8 @@ def get_feed_skeleton():
             cursor = request.args.get("cursor", default=None, type=str)
             limit = request.args.get("limit", default=20, type=int)
             body = surreal_algo(cursor, limit, requester_did)
-        except ValueError:
+        except ValueError as exc:
+            logger.warning("Feed request rejected: %s", exc)
             return "Malformed cursor", 400
         return jsonify(body)
 
@@ -169,7 +179,8 @@ def get_feed_skeleton():
         cursor = request.args.get("cursor", default=None, type=str)
         limit = request.args.get("limit", default=20, type=int)
         body = algo(cursor, limit)
-    except ValueError:
+    except ValueError as exc:
+        logger.warning("Feed request rejected: %s", exc)
         return "Malformed cursor", 400
 
     return jsonify(body)
